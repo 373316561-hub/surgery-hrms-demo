@@ -1,0 +1,380 @@
+# -*- coding: utf-8 -*-
+"""绩效分配：岗位工作量自动汇总 + 考勤扣分 + 质量加减分 → 自动系数草稿；人工调整、公示、申诉、导出。"""
+import hashlib
+import json
+
+import pandas as pd
+
+import db
+import rules
+import scheduler as sch
+import attendance
+import support
+
+PERF_STATUS_DRAFT = "草稿"
+PERF_STATUS_PUBLIC = "已公示"
+
+FORMULA_TEXT = (
+    "医生工作量分 = 手术台次×2.0 + 门诊量(人次)×0.1 + 管床数×1.5 + 病历数×0.5；"
+    "护士工作量分 = 护理工时×0.5 + 夜班数×4.0 + 质控分×0.4；"
+    "医助工作量分 = 10 + 跟台次数×2.0 + 跟诊次数×2.0。"
+    "绩效系数 = 1.00 + 0.30×(个人工作量分 − 岗位均值)÷岗位均值 + 0.02×质量加减分 − 0.01×考勤扣分（保留 3 位小数）。"
+    "支援中人员：保留基本绩效（系数 1.00）+ 支援补贴（元/月），不按工作量计算。"
+    "手术台次、管床数、病历数、质控分为可复现的月度工作量数据（按人员+月份哈希推导，跨月稳定）；"
+    "门诊量、护理工时、夜班数、跟台/跟诊次数由该月排班自动计算；考勤扣分来自考勤异常（核销/补卡通过后取消）。"
+)
+CATEGORY_ORDER = {"医生": 0, "护士": 1, "医助": 2}
+
+
+def _stable_hash(text):
+    return int(hashlib.md5(text.encode("utf-8")).hexdigest()[:12], 16)
+
+
+def workload_seed(person, month):
+    """可复现的月度工作量数据（跨月稳定）。"""
+    h = _stable_hash("%s|%s|%s" % (person["id"], person["name"], month))
+    title = person.get("title") or ""
+    if person["category"] == "医生":
+        base = {"主任医师": (14, 6, 18), "副主任医师": (11, 8, 22), "主治医师": (8, 8, 20),
+                "住院医师": (4, 6, 14)}.get(title, (5, 6, 15))
+        surgery = base[0] + (h % 4)
+        beds = base[1] + ((h // 4) % 3)
+        records = base[2] + ((h // 12) % 5)
+        return {"surgery_count": surgery, "managed_beds": beds, "medical_records": records}
+    if person["category"] == "护士":
+        return {"quality_score": 88 + (h % 10)}
+    return {}
+
+
+def quality_adjust(person, month):
+    h = _stable_hash("q|%s|%s|%s" % (person["id"], person["name"], month))
+    return round((((h // 31) % 5) - 1) * 0.5, 1)
+
+
+def get_support_info(person_id):
+    try:
+        return support.get_active_assignment(person_id)
+    except Exception:
+        with db.db() as conn:
+            r = conn.execute(
+                "SELECT * FROM support_assignments WHERE person_id=? AND status='执行中' ORDER BY id DESC LIMIT 1",
+                (person_id,)).fetchone()
+            return dict(r) if r else None
+
+
+def _support_note_and_metrics(days, daily, transport, task_name, location=""):
+    """支援中待遇文案与指标：按自然天数计发基层工作津贴 + 交通生活补助。"""
+    daily_amt = round(days * daily, 2)
+    trans_amt = round(days * transport, 2)
+    total = round(daily_amt + trans_amt, 2)
+    metrics = {"support_days": days, "daily_rate": daily, "transport_rate": transport,
+               "daily_allowance": daily_amt, "transport_subsidy": trans_amt,
+               "support_task": task_name or "", "support_location": location or ""}
+    if task_name or daily or transport:
+        tn = task_name or "支援任务"
+        loc = ("/%s" % location) if location else ""
+        note = ("支援中：保留原绩效（基本绩效系数 1.000）+ 基层工作津贴 %.0f 元/天×%d 天=%.0f 元 + 交通生活补助 %.0f 元/天×%d 天=%.0f 元（合计 %.0f 元/月；%s%s）"
+                % (daily, days, daily_amt, transport, days, trans_amt, total, tn, loc))
+    else:
+        note = "支援中：保留原绩效（基本绩效系数 1.000）+ 支援补贴 0 元/月（未找到执行中的支援任务）"
+    return total, note, metrics
+
+
+def compute_metrics(person, month, rows, ex_list):
+    cat = person["category"]
+    pid = person["id"]
+    my_rows = [r for r in rows if r["person_id"] == pid]
+    seed = workload_seed(person, month)
+    m = {}
+    if cat == "医生":
+        surgery_days = len([r for r in my_rows if "手术日" in (r["shift"] or "")])
+        clinic_days = len([r for r in my_rows if "门诊日" in (r["shift"] or "")])
+        clinic_visits = clinic_days * 20
+        m = {
+            "surgery_days": surgery_days, "clinic_days": clinic_days, "clinic_visits": clinic_visits,
+            "surgery_count": seed.get("surgery_count", 0),
+            "managed_beds": seed.get("managed_beds", 0),
+            "medical_records": seed.get("medical_records", 0),
+        }
+        score = (m["surgery_count"] * 2.0 + clinic_visits * 0.1 + m["managed_beds"] * 1.5 + m["medical_records"] * 0.5)
+    elif cat == "护士":
+        work = [r for r in my_rows if r["shift"] != "休"]
+        nights = [r for r in work if r["shift"] == "N"]
+        hours = len(work) * rules.SHIFT_WORK_HOURS
+        quality = seed.get("quality_score", 90)
+        m = {"nursing_hours": hours, "shift_count": len(work), "night_count": len(nights), "quality_score": quality}
+        score = hours * 0.5 + len(nights) * 4.0 + quality * 0.4
+    else:
+        follow_surgery = len([r for r in my_rows if r["shift"] == "跟台"])
+        follow_clinic = len([r for r in my_rows if r["shift"] == "跟诊"])
+        m = {"follow_surgery": follow_surgery, "follow_clinic": follow_clinic}
+        score = 10.0 + follow_surgery * 2.0 + follow_clinic * 2.0
+    deduction = sum(attendance.effective_penalty(e) for e in ex_list if e["person_id"] == pid)
+    return m, round(score, 2), round(quality_adjust(person, month), 2), deduction
+
+
+def _calc_coef(score, role_mean, quality, deduction):
+    if role_mean and role_mean > 0:
+        c = 1.0 + 0.30 * (score - role_mean) / role_mean + 0.02 * quality - 0.01 * deduction
+    else:
+        c = 1.0 + 0.02 * quality - 0.01 * deduction
+    return round(c, 3)
+
+
+def generate_performance(month, operator, log=True):
+    if sch.get_month_status(month) is None:
+        return {"ok": False, "msg": "该月暂无排班，无法自动汇总工作量。请先生成或发布该月排班。"}
+    persons = db.get_persons()
+    rows = sch.get_month_rows(month)
+    ex_list = attendance.list_exceptions(month)
+    now = db.now_str()
+    calc = []
+    for p in persons:
+        if p["status"] == "支援中":
+            info = get_support_info(p["id"])
+            days = db.month_days(month)
+            if info:
+                daily = float(info.get("daily_allowance") or 0)
+                transport = float(info.get("transport_allowance") or 0)
+                tname = info.get("task_name") or info.get("mission_name") or ""
+                loc = info.get("location") or ""
+            else:
+                daily, transport, tname, loc = 0.0, 0.0, "", ""
+            subsidy, note, s_metrics = _support_note_and_metrics(days, daily, transport, tname, loc)
+            calc.append({"person": p, "status": "支援中", "metrics": s_metrics, "score": 0.0, "quality": 0.0,
+                         "deduction": 0.0, "subsidy": subsidy, "note": note, "skip_mean": True})
+        elif p["status"] == "离职":
+            calc.append({"person": p, "status": "离职", "metrics": {}, "score": 0.0, "quality": 0.0,
+                         "deduction": 0.0, "subsidy": 0.0, "note": "已离职，不参与本期绩效分配", "skip_mean": True})
+        else:
+            m, score, quality, ded = compute_metrics(p, month, rows, ex_list)
+            calc.append({"person": p, "status": "在岗", "metrics": m, "score": score, "quality": quality,
+                         "deduction": ded, "subsidy": 0.0, "note": "", "skip_mean": False})
+    # 岗位均值（按类别，仅统计在岗非支援人员）
+    means = {}
+    for cat in ("医生", "护士", "医助"):
+        scores = [c["score"] for c in calc if c["person"]["category"] == cat and not c["skip_mean"]]
+        means[cat] = round(sum(scores) / len(scores), 2) if scores else 0.0
+    with db.db() as conn:
+        old_n = conn.execute("SELECT COUNT(*) FROM performance_records WHERE month=?", (month,)).fetchone()[0]
+        conn.execute("DELETE FROM performance_records WHERE month=?", (month,))
+        conn.execute("INSERT OR REPLACE INTO performance_status (month, status, published_at, published_by) VALUES (?,?,?,?)",
+                     (month, PERF_STATUS_DRAFT, "", ""))
+        for c in calc:
+            cat = c["person"]["category"]
+            mean = means.get(cat, 0.0)
+            if c["skip_mean"]:
+                auto_coef = 1.0
+                final_coef = 1.0
+            else:
+                auto_coef = _calc_coef(c["score"], mean, c["quality"], c["deduction"])
+                final_coef = auto_coef
+            conn.execute(
+                "INSERT INTO performance_records (month, person_id, status, metrics_json, workload_score, role_mean, quality_score, "
+                "attendance_deduction, auto_coef, final_coef, manual_adjusted, adjust_reason, subsidy, note, generated_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (month, c["person"]["id"], c["status"], json.dumps(c["metrics"], ensure_ascii=False), c["score"], mean,
+                 c["quality"], c["deduction"], auto_coef, final_coef, 0, "", c["subsidy"], c["note"], now, now))
+        if log:
+            db.add_log(operator, "绩效", "生成/汇总绩效", target="%s 绩效" % month,
+                       old_value="已有汇总记录" if old_n else "无", new_value="自动系数草稿 %d 人" % len(calc),
+                       detail="按岗位工作量 + 考勤扣分 + 质量加减分自动生成；支援中人员保留基本绩效 1.000 + 支援补贴；岗位均值：医生 %.2f / 护士 %.2f / 医助 %.2f" % (
+                           means.get("医生", 0), means.get("护士", 0), means.get("医助", 0)), conn=conn)
+    return {"ok": True, "count": len(calc)}
+
+
+def refresh_attendance(month, person_id):
+    """考勤异常处理后，刷新该月该人员绩效记录中的考勤扣分与系数（未人工调整时）。"""
+    with db.db() as conn:
+        r = conn.execute("SELECT * FROM performance_records WHERE month=? AND person_id=?", (month, person_id)).fetchone()
+        if r is None:
+            return
+        rec = dict(r)
+        if rec["status"] != "在岗":
+            return
+        ex_list = attendance.list_exceptions(month)
+        ded = sum(attendance.effective_penalty(e) for e in ex_list if e["person_id"] == person_id)
+        auto = _calc_coef(rec["workload_score"] or 0.0, rec["role_mean"] or 0.0, rec["quality_score"] or 0.0, ded)
+        final = rec["final_coef"] if rec["manual_adjusted"] else auto
+        conn.execute("UPDATE performance_records SET attendance_deduction=?, auto_coef=?, final_coef=?, updated_at=? WHERE month=? AND person_id=?",
+                     (ded, auto, final, db.now_str(), month, person_id))
+
+
+def get_performance(month):
+    with db.db() as conn:
+        st = conn.execute("SELECT * FROM performance_status WHERE month=?", (month,)).fetchone()
+        rows = conn.execute(
+            "SELECT r.*, p.name, p.category, p.title, p.nurse_level, p.group_name AS home_group, p.status AS person_status "
+            "FROM performance_records r JOIN persons p ON p.id=r.person_id WHERE r.month=?", (month,)).fetchall()
+    recs = db.rows_to_dicts(rows)
+    for rec in recs:
+        try:
+            rec["metrics"] = json.loads(rec.get("metrics_json") or "{}")
+        except Exception:
+            rec["metrics"] = {}
+    recs.sort(key=lambda x: (CATEGORY_ORDER.get(x["category"], 9), x["person_id"]))
+    return {"status": dict(st) if st else None, "records": recs}
+
+
+def adjust_coefficient(month, person_id, new_coef, reason, operator, log=True):
+    reason = (reason or "").strip()
+    if not reason:
+        return {"ok": False, "msg": "人工调整系数必须填写理由。"}
+    try:
+        new_coef = round(float(new_coef), 3)
+    except Exception:
+        return {"ok": False, "msg": "系数格式无效。"}
+    if new_coef < 0.5 or new_coef > 1.5:
+        return {"ok": False, "msg": "系数需在 0.500–1.500 之间。"}
+    person = db.get_person(person_id)
+    if person is None:
+        return {"ok": False, "msg": "人员不存在。"}
+    with db.db() as conn:
+        r = conn.execute("SELECT * FROM performance_records WHERE month=? AND person_id=?", (month, person_id)).fetchone()
+        if r is None:
+            return {"ok": False, "msg": "该月尚未生成绩效汇总，请先生成。"}
+        old = float(r["final_coef"])
+        if abs(old - new_coef) < 1e-9:
+            return {"ok": False, "msg": "新系数与当前系数相同，无需调整。"}
+        conn.execute("UPDATE performance_records SET final_coef=?, manual_adjusted=1, adjust_reason=?, updated_at=? WHERE month=? AND person_id=?",
+                     (new_coef, reason, db.now_str(), month, person_id))
+        if log:
+            db.add_log(operator, "绩效", "人工调整绩效系数", target="%s %s" % (month, person["name"]),
+                       old_value="%.3f" % old, new_value="%.3f" % new_coef, reason=reason,
+                       detail="调整后标记为「已人工调整」（自动系数 %.3f）" % float(r["auto_coef"]), conn=conn)
+    return {"ok": True}
+
+
+def publish_performance(month, operator, log=True):
+    with db.db() as conn:
+        n = conn.execute("SELECT COUNT(*) FROM performance_records WHERE month=?", (month,)).fetchone()
+        if n is None or n[0] == 0:
+            return {"ok": False, "msg": "该月尚未生成绩效汇总，无法公示。"}
+        st = conn.execute("SELECT status FROM performance_status WHERE month=?", (month,)).fetchone()
+        if st is not None and st["status"] == PERF_STATUS_PUBLIC:
+            return {"ok": False, "msg": "该月绩效已经公示。"}
+        now = db.now_str()
+        conn.execute("INSERT OR REPLACE INTO performance_status (month, status, published_at, published_by) VALUES (?,?,?,?)",
+                     (month, PERF_STATUS_PUBLIC, now, operator))
+        if log:
+            db.add_log(operator, "绩效", "公示绩效", target="%s 绩效" % month, old_value="草稿", new_value="已公示",
+                       detail="公示后员工可提交申诉（%d 人）" % n[0], conn=conn)
+    return {"ok": True}
+
+
+def list_appeals(month=None):
+    sql = ("SELECT a.*, p.name AS person_name, p.category FROM performance_appeals a JOIN persons p ON p.id=a.person_id WHERE 1=1")
+    args = []
+    if month:
+        sql += " AND a.month=?"
+        args.append(month)
+    sql += " ORDER BY a.id DESC"
+    with db.db() as conn:
+        return db.rows_to_dicts(conn.execute(sql, args).fetchall())
+
+
+def submit_appeal(month, person_id, reason, operator, log=True):
+    reason = (reason or "").strip()
+    if not reason:
+        return {"ok": False, "msg": "请填写申诉理由。"}
+    person = db.get_person(person_id)
+    if person is None:
+        return {"ok": False, "msg": "请选择申诉人员。"}
+    with db.db() as conn:
+        st = conn.execute("SELECT status FROM performance_status WHERE month=?", (month,)).fetchone()
+        if st is None or st["status"] != PERF_STATUS_PUBLIC:
+            return {"ok": False, "msg": "该月绩效尚未公示，公示后才能提交申诉。"}
+        conn.execute("INSERT INTO performance_appeals (month, person_id, reason, status, created_at) VALUES (?,?,?,?,?)",
+                     (month, person_id, reason, "待处理", db.now_str()))
+        if log:
+            db.add_log("%s（员工）" % person["name"], "绩效", "提交绩效申诉", target="%s %s" % (month, person["name"]),
+                       new_value="待处理", reason=reason, detail="提交时视角：%s" % operator, conn=conn)
+    return {"ok": True}
+
+
+def handle_appeal(appeal_id, reply, operator, log=True):
+    reply = (reply or "").strip()
+    if not reply:
+        return {"ok": False, "msg": "请填写处理意见。"}
+    with db.db() as conn:
+        r = conn.execute("SELECT a.*, p.name AS person_name FROM performance_appeals a JOIN persons p ON p.id=a.person_id WHERE a.id=?",
+                         (appeal_id,)).fetchone()
+        if r is None:
+            return {"ok": False, "msg": "申诉记录不存在。"}
+        a = dict(r)
+        if a["status"] != "待处理":
+            return {"ok": False, "msg": "该申诉已处理。"}
+        conn.execute("UPDATE performance_appeals SET status='已处理', handler=?, reply=?, handled_at=? WHERE id=?",
+                     (operator, reply, db.now_str(), appeal_id))
+        if log:
+            db.add_log(operator, "绩效", "处理绩效申诉", target="%s %s" % (a["month"], a["person_name"]),
+                       old_value="待处理", new_value="已处理", reason=reply, detail="原申诉理由：%s" % a["reason"], conn=conn)
+    return {"ok": True}
+
+
+def export_csv(month):
+    data = get_performance(month)
+    recs = data["records"]
+    out_rows = []
+    for r in recs:
+        m = r.get("metrics") or {}
+        out_rows.append({
+            "月份": month,
+            "姓名": r["name"],
+            "类别": r["category"],
+            "职称": r["title"],
+            "护士层级": r.get("nurse_level") or "",
+            "状态": r["status"],
+            "手术台次": m.get("surgery_count", ""),
+            "门诊量(人次)": m.get("clinic_visits", ""),
+            "管床数": m.get("managed_beds", ""),
+            "病历数": m.get("medical_records", ""),
+            "护理工时(h)": m.get("nursing_hours", ""),
+            "夜班数": m.get("night_count", ""),
+            "质控分": m.get("quality_score", ""),
+            "跟台次数": m.get("follow_surgery", ""),
+            "跟诊次数": m.get("follow_clinic", ""),
+            "工作量分": r["workload_score"],
+            "岗位均值": r["role_mean"],
+            "质量加减分": r["quality_score"],
+            "考勤扣分": r["attendance_deduction"],
+            "自动系数": r["auto_coef"],
+            "最终系数": r["final_coef"],
+            "是否人工调整": "是" if r["manual_adjusted"] else "否",
+            "调整理由": r.get("adjust_reason") or "",
+            "支援补贴(元/月)": r.get("subsidy") or 0,
+            "说明": r.get("note") or "",
+        })
+    cols = ["月份", "姓名", "类别", "职称", "护士层级", "状态", "手术台次", "门诊量(人次)", "管床数", "病历数",
+            "护理工时(h)", "夜班数", "质控分", "跟台次数", "跟诊次数", "工作量分", "岗位均值", "质量加减分",
+            "考勤扣分", "自动系数", "最终系数", "是否人工调整", "调整理由", "支援补贴(元/月)", "说明"]
+    df = pd.DataFrame(out_rows, columns=cols)
+    return df.to_csv(index=False).encode("utf-8-sig")
+
+
+def month_surgery_total(month):
+    persons = db.get_persons()
+    total = 0
+    for p in persons:
+        if p["category"] == "医生" and p["status"] == "在岗":
+            total += workload_seed(p, month).get("surgery_count", 0)
+    return total
+
+
+def apply_support_status_to_records(person_id, daily_allowance, transport_allowance, mission_name):
+    """派遣后：把该人本月及以后已有各月绩效记录更新为「支援中 + 保留原绩效（基本绩效系数 1.000）+ 基层工作津贴/交通生活补助（按该月自然天数计发）」；历史月份（早于当前月，如已公示的 2026-11 演示月）不改写。返回更新条数。"""
+    daily = float(daily_allowance or 0)
+    transport = float(transport_allowance or 0)
+    now = db.now_str()
+    with db.db() as conn:
+        rows = conn.execute("SELECT month FROM performance_records WHERE person_id=? AND month >= ?",
+                            (person_id, db.current_month())).fetchall()
+        for r in rows:
+            days = db.month_days(r["month"])
+            total, note, metrics = _support_note_and_metrics(days, daily, transport, mission_name or "")
+            conn.execute(
+                "UPDATE performance_records SET status='支援中', metrics_json=?, workload_score=0, role_mean=0, quality_score=0, "
+                "attendance_deduction=0, auto_coef=1.0, final_coef=1.0, manual_adjusted=0, adjust_reason='', subsidy=?, note=?, updated_at=? "
+                "WHERE month=? AND person_id=?",
+                (json.dumps(metrics, ensure_ascii=False), total, note, now, r["month"], person_id))
+    return len(rows)

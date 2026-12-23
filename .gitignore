@@ -1,0 +1,10 @@
+.streamlit/secrets.toml
+*.db
+*.db-wal
+*.db-shm
+__pycache__/
+*.pyc
+versions/
+tests/
+dialog.md
+CHANGELOG.md
