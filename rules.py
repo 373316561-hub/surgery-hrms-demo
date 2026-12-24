@@ -29,6 +29,9 @@ DEFAULT_RULES = {
     "att_late_threshold": 15,
     "att_early_threshold": 15,
     "night_balance_enabled": True,
+    "leave_marriage_days": 15,
+    "leave_parental_days_per_child": 10,
+    "leave_parental_child_age_max": 3,
 }
 
 RULE_LABELS = {
@@ -47,6 +50,9 @@ RULE_LABELS = {
     "att_late_threshold": "上班迟到阈值（分钟，默认 15）",
     "att_early_threshold": "下班早退阈值（分钟，默认 15）",
     "night_balance_enabled": "每人每周夜班数尽量均衡（软约束）",
+    "leave_marriage_days": "婚假天数（一次性，默认 15 天，可按属地政策调整）",
+    "leave_parental_days_per_child": "育儿假每孩每年天数（默认 10 天，可调）",
+    "leave_parental_child_age_max": "育儿假子女年龄上限（周岁，默认 3）",
 }
 
 TOGGLE_KEYS = ["rest_after_night", "n2_daily_coverage", "n0_night_needs_n2", "sun_needs_second_line",

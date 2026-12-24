@@ -1756,6 +1756,13 @@ def _render_old_monthly_ui():
                 f_att_early = u2.number_input("下班早退阈值（分钟，默认 15）", min_value=1, max_value=60,
                                               value=int(cfg.get("att_early_threshold", 15)), step=1, key="rc_att_early")
                 f_bal = u3.checkbox("每人每周夜班数尽量均衡（软约束，默认开启）", value=bool(cfg.get("night_balance_enabled", True)), key="rc_balance")
+                v1, v2, v3 = st.columns(3)
+                f_marriage = v1.number_input("婚假天数（一次性，默认 15 天，可按属地政策调整）", min_value=0, max_value=60,
+                                             value=int(cfg.get("leave_marriage_days", 15)), step=1, key="rc_marriage_days")
+                f_parental = v2.number_input("育儿假每孩每年天数（默认 10 天，参数可调）", min_value=0, max_value=60,
+                                             value=int(cfg.get("leave_parental_days_per_child", 10)), step=1, key="rc_parental_days")
+                f_parental_age = v3.number_input("育儿假子女年龄上限（周岁，默认 3）", min_value=1, max_value=18,
+                                                 value=int(cfg.get("leave_parental_child_age_max", 3)), step=1, key="rc_parental_age")
                 saved = st.form_submit_button("保存规则配置")
                 if saved:
                     changes = rules.update_config({
@@ -1764,7 +1771,9 @@ def _render_old_monthly_ui():
                         "sun_needs_second_line": f_sun, "surgery_clinic_mutex": f_mutex, "assistant_follow": f_asst,
                         "support_excluded": f_sup, "substitute_weekly_night_limit": f_sn, "substitute_level_mode": f_mode,
                         "att_late_threshold": f_att_late, "att_early_threshold": f_att_early,
-                        "night_balance_enabled": f_bal}, op())
+                        "night_balance_enabled": f_bal,
+                        "leave_marriage_days": f_marriage, "leave_parental_days_per_child": f_parental,
+                        "leave_parental_child_age_max": f_parental_age}, op())
                     if changes:
                         msg = "规则配置已保存并留痕：" + "；".join("%s %s→%s" % (a, b, c) for a, b, c in changes)
                         try:
@@ -3063,13 +3072,20 @@ def page_leave():
         b = q["quotas"]["调休"]
         c = q["quotas"]["病假"]
         d = q["quotas"]["事假"]
+        e = q["quotas"]["婚假"]
+        f = q["quotas"]["产假/陪产假"]
+        g = q["quotas"]["育儿假"]
+        h = q["quotas"]["学习假"]
         qrows.append({
             "姓名": p["name"], "类别": p["category"], "职称": p["title"], "状态": p["status"],
             "年假总额": a["total"], "年假已用": a["used"], "年假余额": a["remaining"],
             "调休总额": b["total"], "调休已用": b["used"], "调休余额": b["remaining"],
             "病假余额": c["remaining"], "事假余额": d["remaining"],
+            "婚假余额": e["remaining"], "产假/陪产假余额": f["remaining"],
+            "育儿假余额": g["remaining"], "学习假余额": h["remaining"],
         })
     st.dataframe(pd.DataFrame(qrows), use_container_width=True, hide_index=True)
+    st.caption("婚假/育儿假额度参数可在「智能排班 · 月度排班 · 规则配置」调整；额度人工修正由审核人办理并留痕。")
     if is_approver():
         with st.expander("额度人工调整（必填理由，全程留痕）", expanded=False):
             in_pool = [p for p in persons if p["status"] == "在岗"]
@@ -3078,7 +3094,7 @@ def page_leave():
             if ss.get("qa_person") not in in_pool_names:
                 ss["qa_person"] = in_pool_names[0] if in_pool_names else ""
             qa_person = qa1.selectbox("人员", in_pool_names, key="qa_person")
-            qa_type = qa2.selectbox("假种", leave.LEAVE_TYPES, key="qa_type")
+            qa_type = qa2.selectbox("假种", leave.QUOTA_TYPES, key="qa_type")
             qa_delta = qa3.number_input("调整天数（正数增加 / 负数减少）", min_value=-30.0, max_value=30.0, value=0.0, step=0.5, format="%.1f", key="qa_delta")
             qa_reason = st.text_input("调整理由（必填）", key="qa_reason", placeholder="例如：补录院龄年假 / 调休折算人工修正")
             if st.button("确认调整额度", key="btn_qa_submit"):
@@ -5237,6 +5253,7 @@ def show_help_dialog():
          '<div class="help-sub">提前期与单级审核</div><ul class="help-list">'
          '<li><b>提前期规则</b>：休假 / 外出等须提前 <b>≥7 天</b>告知；不足 7 天标橙「不足提前期」，审核通过须填写特批说明。</li>'
          '<li><b>单级审核</b>：护士 → 护士长；医生 / 医助 → 科主任。批准后按「双周优先、其次月度」为已排班次自动生成替班缺口。</li>'
+         '<li><b>假种与额度</b>：假种完整列表：年假（按工龄自动算）、病假、事假、婚假（一次性 N 天，默认 15 天）、产假/陪产假、育儿假（3 周岁以下子女，每孩每年 10 天）、学习假；婚假/育儿假额度参数在「智能排班 · 月度排班 · 规则配置」中按属地政策调整；额度支持人工修正（必填理由并留痕）。</li>'
          '</ul>'
          '<div class="help-sub" style="margin-top:8px;">演示推荐请假</div><ul class="help-list">'
          '<li><b>演示推荐请假</b>：李婷 · 年假 · %s%s。该日为护理循环日 c=3：李婷 A 班、张倩 A 班（护理二组，在岗）、刘思思 P 班（护理二组 N2+）、郑丽华与吴雅芳当日休。'
@@ -5307,7 +5324,7 @@ def show_help_dialog():
          '<li><b>在招任务与申请</b>：在招任务可自主报名——以当前登录人提交个人意愿说明，系统硬条件自动资格审查（不符合当场退回并注明原因）；组织选派筛选条件由审核人调整并留痕，当前为默认口径只读展示候选结果；派遣确认与人力不足预警处理由审核人办理。</li>'
          '</ul></div>')
     html('<div class="help-card"><div class="help-h">十二、人员档案、排班前登记与通用口径</div><ul class="help-list">'
-         '<li><b>假种额度</b>：' + esc(leave.QUOTA_FORMULA_TEXT) + '</li>'
+         '<li><b>假种与额度</b>：完整假种：年假（按工龄自动算）、病假、事假、婚假（一次性 N 天，默认 15 天，规则配置页可按属地政策调整）、产假/陪产假、育儿假（3 周岁以下子女，每孩每年 10 天，参数可调，默认按 1 名子女计）、学习假；调休额度按考勤加班换算（另在考勤页调整）。额度口径：' + esc(leave.quota_formula_text(rules.get_config())) + '；额度支持人工修正（必填理由、全程留痕）。</li>'
          '<li><b>人员档案</b>：新增与修改由审核人办理；年假额度按入职日期对应的工龄自动计算；新增人员参与后续排班草稿生成（未匹配到固定模板时默认排休，医助按跟随规则自动排班）。带教资格：默认主治及以上医师具备规培带教资格，档案列表与详情卡中标注；教学分计入医生绩效工作量（带教规培学员数×2.0 + 授课课时×1.5，仅具备带教资格者计入）。</li>'
          '<li><b>排班前登记</b>：排班前登记不可排班事项；排班智能体在生成草稿时自动规避并重排（将对应日期置休并重排二线搭班、医助跟随与 N2+ 覆盖）。预检为保守结构性判断：N2+ 每日覆盖缺口与孙晓萌一线二线搭班缺口；生成草稿时内置规则引擎还会执行完整校验与自动重排；可在页面下方「DeepSeek 智能分析」获取进一步协调建议（仅为建议，需人工确认）。</li>'
          '<li><b>DeepSeek 智能能力</b>：自然语言登记解析结果仅为建议，需人工确认 / 点击「确认写入登记」后逐条写入并留痕；周期分析将本周期事前登记、排班草稿与规则参数发送至 DeepSeek 生成人力风险与协调建议，结果仅作参考、需人工判断，不会直接修改排班或登记。未配置 API Key 时仍可使用手动登记与内置规则引擎预检。</li>'

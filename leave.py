@@ -9,14 +9,35 @@ import scheduler as sch
 import attendance
 import biweek
 
-LEAVE_TYPES = ["年假", "调休", "病假", "事假"]
-FIXED_BASE = {"病假": 10.0, "事假": 5.0}
+LEAVE_TYPES = ["年假", "病假", "事假", "婚假", "产假/陪产假", "育儿假", "学习假"]
+QUOTA_TYPES = ["年假", "调休", "病假", "事假", "婚假", "产假/陪产假", "育儿假", "学习假"]
+FIXED_BASE = {"病假": 10.0, "事假": 5.0, "产假/陪产假": 158.0, "学习假": 5.0}
 SHIFT_TIME_TEXT = {"A": "A 班 08:00–16:00", "P": "P 班 16:00–24:00", "N": "N 班 24:00–08:00",
                    "一线": "一线值班（夜班）", "二线": "二线值班（夜班）", "手术日": "手术日", "门诊日": "门诊日",
                    "跟台": "跟台", "跟诊": "跟诊"}
-QUOTA_FORMULA_TEXT = ("年假按工龄自动计算：<1 年 0 天；1–10 年 5 天；10–20 年 10 天；≥20 年 15 天；"
-                      "调休 = 本月加班工时 ÷ 8（按周 >40h 部分累计）+ 人工调整；病假 10 天/年；事假 5 天/年；"
-                      "所有人工调整均需填写理由并留痕。")
+def quota_formula_text(cfg=None):
+    """假种与额度说明（婚假/育儿假参数取规则配置，缺省默认 15 / 10 天 / 3 周岁）。"""
+    cfg = cfg or {}
+    try:
+        marriage = int(cfg.get("leave_marriage_days", 15))
+    except Exception:
+        marriage = 15
+    try:
+        parental = int(cfg.get("leave_parental_days_per_child", 10))
+    except Exception:
+        parental = 10
+    try:
+        age_max = int(cfg.get("leave_parental_child_age_max", 3))
+    except Exception:
+        age_max = 3
+    return ("年假按工龄自动计算：<1 年 0 天；1–10 年 5 天；10–20 年 10 天；≥20 年 15 天；"
+            "调休 = 本月加班工时 ÷ 8（按周 >40h 部分累计）+ 人工调整；病假 10 天/年；事假 5 天/年；"
+            "婚假一次性 %d 天（默认 15 天，规则配置页可按属地政策调整）；产假/陪产假 158 天；"
+            "育儿假每孩每年 %d 天（%d 周岁以下子女，默认 10 天，参数可在规则配置页调整；默认按 1 名子女计，多孩可人工修正额度）；"
+            "学习假 5 天/年；所有人工调整均需填写理由并留痕。" % (marriage, parental, age_max))
+
+
+QUOTA_FORMULA_TEXT = quota_formula_text({})
 
 
 def _comp_base_map(month=None):
@@ -43,12 +64,23 @@ def get_quota(person_id, leave_type, comp_map=None):
     person = db.get_person(person_id)
     if person is None:
         return {"base": 0.0, "adjust": 0.0, "total": 0.0, "used": 0.0, "remaining": 0.0}
+    cfg = rules.get_config()
     if leave_type == "年假":
         base = float(db.annual_leave_base(person["hire_date"]))
     elif leave_type == "调休":
         if comp_map is None:
             comp_map = _comp_base_map()
         base = float(comp_map.get(person_id, 0.0))
+    elif leave_type == "婚假":
+        try:
+            base = float(cfg.get("leave_marriage_days", 15))
+        except Exception:
+            base = 15.0
+    elif leave_type == "育儿假":
+        try:
+            base = float(cfg.get("leave_parental_days_per_child", 10))
+        except Exception:
+            base = 10.0
     else:
         base = float(FIXED_BASE.get(leave_type, 0.0))
     adjust = quota_adjust_sum(person_id, leave_type)
@@ -63,7 +95,7 @@ def get_all_quotas(month=None):
     result = []
     for p in persons:
         item = {"person": p, "quotas": {}}
-        for lt in LEAVE_TYPES:
+        for lt in QUOTA_TYPES:
             item["quotas"][lt] = get_quota(p["id"], lt, comp_map)
         result.append(item)
     return result
@@ -71,7 +103,7 @@ def get_all_quotas(month=None):
 
 def add_quota_adjustment(person_id, leave_type, delta, reason, operator):
     reason = (reason or "").strip()
-    if leave_type not in LEAVE_TYPES:
+    if leave_type not in QUOTA_TYPES:
         return {"ok": False, "msg": "假种无效。"}
     try:
         delta = round(float(delta), 2)
