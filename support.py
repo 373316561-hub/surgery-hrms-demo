@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """派遣支援（v0.3，v0.24 重写）：支援任务台账、双通道申请（组织选派 / 个人申请）、两级审批
-（护士长 → 科主任）、人事处备案、确认派出、五处联动（月度排班 / 双周排班 / 绩效 / 考勤 / 学分）、
+（护士：护士长→科主任；医师/医助：科主任直接审核）、人事处备案、确认派出、五处联动（月度排班 / 双周排班 / 绩效 / 考勤 / 学分）、
 期满返岗与考核鉴定归档、基层服务累计、学分视同、冗余预警。"""
 import json
 from datetime import date, timedelta
@@ -567,6 +567,17 @@ def _active_soft_reasons(reasons):
     return hard, soft
 
 
+def initial_approval_status(person):
+    """审批路由：医师/医助由科主任直接审核（不经护士长）；护士为护士长→科主任两级审批。"""
+    if person is not None and (person.get("category") or "") != "护士":
+        return "待科主任审批"
+    return "待护士长审批"
+
+
+def needs_nurse_stage(person):
+    return person is not None and (person.get("category") or "") == "护士"
+
+
 def create_application(task_id, person_id, channel, reason, operator):
     task = get_task(task_id)
     if task is None:
@@ -598,16 +609,18 @@ def create_application(task_id, person_id, channel, reason, operator):
                            new_value="资格审查退回", reason=reason, detail="退回原因：" + "；".join(reasons), conn=conn)
             return {"ok": False, "status": "资格审查退回", "reasons": reasons,
                     "msg": "资格审查退回：" + "；".join(reasons), "application_id": app_id}
+        _init_st = initial_approval_status(person)
+        _next_txt = "下一步：科主任审批（医师/医助由科主任审核，不经过护士长）" if _init_st == "待科主任审批" else "下一步：护士长审批"
         with db.db() as conn:
             cur = conn.execute(
                 "INSERT INTO support_applications (task_id, person_id, channel, apply_reason, status, eligibility_json, created_by, created_at, updated_at) "
                 "VALUES (?,?,?,?,?,?,?,?,?)",
-                (task_id, person_id, channel, reason, "待护士长审批",
+                (task_id, person_id, channel, reason, _init_st,
                  json.dumps({"eligible": True, "reasons": []}, ensure_ascii=False), operator, now, now))
             app_id = cur.lastrowid
-            db.add_log(operator, "派遣支援", "个人申请报名", target=target_txt, new_value="待护士长审批",
-                       reason=reason, detail="个人申请通道；资格审查通过；下一步：护士长审批", conn=conn)
-        return {"ok": True, "application_id": app_id, "status": "待护士长审批"}
+            db.add_log(operator, "派遣支援", "个人申请报名", target=target_txt, new_value=_init_st,
+                       reason=reason, detail="个人申请通道；资格审查通过；" + _next_txt, conn=conn)
+        return {"ok": True, "application_id": app_id, "status": _init_st}
 
     # 组织选派
     cands = evaluate_candidates(task_id, None)
@@ -628,18 +641,21 @@ def create_application(task_id, person_id, channel, reason, operator):
     apply_reason = reason or ORG_CHANNEL
     elig_json = json.dumps({"eligible": bool(cand.get("eligible")), "reasons": reasons, "notes": notes, "forced": bool(forced)},
                            ensure_ascii=False)
+    _init_st = initial_approval_status(person)
+    _step_txt = "下一步：科主任审批（医师/医助由科主任审核，不经过护士长）" if _init_st == "待科主任审批" else "下一步：护士长审批"
     with db.db() as conn:
         cur = conn.execute(
             "INSERT INTO support_applications (task_id, person_id, channel, apply_reason, status, eligibility_json, created_by, created_at, updated_at) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
-            (task_id, person_id, channel, apply_reason, "待护士长审批", elig_json, operator, now, now))
+            (task_id, person_id, channel, apply_reason, _init_st, elig_json, operator, now, now))
         app_id = cur.lastrowid
         detail = "组织选派通道；候选评估：" + ("符合条件" if cand.get("eligible") else "人工强制发起（%s）" % "；".join(reasons))
         if notes:
             detail += "；" + "；".join(notes)
-        db.add_log(operator, "派遣支援", "发起组织选派", target=target_txt, new_value="待护士长审批",
+        detail += "；" + _step_txt
+        db.add_log(operator, "派遣支援", "发起组织选派", target=target_txt, new_value=_init_st,
                    forced=forced, reason=apply_reason, detail=detail, conn=conn)
-    return {"ok": True, "application_id": app_id, "status": "待护士长审批", "forced": bool(forced)}
+    return {"ok": True, "application_id": app_id, "status": _init_st, "forced": bool(forced)}
 
 
 def approve_application(app_id, stage, approve, opinion, operator):
@@ -650,7 +666,10 @@ def approve_application(app_id, stage, approve, opinion, operator):
     app = get_application(app_id)
     if app is None:
         return {"ok": False, "msg": "申请记录不存在。"}
-    expected = "待护士长审批" if stage == "护士长" else "待科主任审批"
+    _is_nurse = (app.get("person_category") or "") == "护士"
+    if not _is_nurse and stage == "护士长":
+        return {"ok": False, "msg": "该申请人为医师/医助，由科主任审核，不经过护士长。"}
+    expected = "待护士长审批" if (stage == "护士长" and _is_nurse) else "待科主任审批"
     old_status = app["status"]
     if old_status != expected:
         return {"ok": False, "msg": "当前状态为「%s」，不能进行%s审批。" % (old_status, stage)}
@@ -674,9 +693,10 @@ def approve_application(app_id, stage, approve, opinion, operator):
             conn.execute("UPDATE support_applications SET status=?, director_approver=?, director_opinion=?, director_at=?, updated_at=?, "
                          "reject_reason=CASE WHEN ?=0 THEN ? ELSE reject_reason END WHERE id=?",
                          (new_status, operator, opinion, now, now, 1 if approve else 0, opinion, app_id))
+        _route_txt = "医师/医助由科主任审核，不经过护士长" if not _is_nurse else "护理人员：护士长审批→科主任审批"
         db.add_log(operator, "派遣支援", action, target="%s · %s" % (app.get("person_name") or "", app.get("task_title") or ""),
                    old_value=old_status, new_value=new_status, reason=opinion,
-                   detail="审批意见：%s；通道：%s" % (opinion, app.get("channel") or ""), conn=conn)
+                   detail="审批意见：%s；通道：%s；审批路由：%s" % (opinion, app.get("channel") or "", _route_txt), conn=conn)
     return {"ok": True, "status": new_status}
 
 

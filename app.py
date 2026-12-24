@@ -346,6 +346,9 @@ table.simple tr.row-danger td {background: rgba(255,107,139,.12); color:#ffb3c4;
 .metric-link.active {border-color:var(--primary) !important; box-shadow:0 0 0 1px rgba(255,154,69,.45), 0 0 22px rgba(255,154,69,.28), inset 0 1px 0 rgba(255,201,111,.10);}
 .metric-link .metric-hint {font-size:11.5px; color:#ffb37a; margin-top:6px; font-weight:600;}
 .metric-link.active .metric-hint {color:var(--primary-bright);}
+.st-key-pp_cards_grid .metric-card, .st-key-dash_cards_grid .metric-card {height:172px !important; min-height:172px !important; max-height:172px !important; display:flex !important; flex-direction:column !important; box-sizing:border-box !important; overflow:hidden !important;}
+.st-key-pp_cards_grid .metric-card .metric-sub, .st-key-dash_cards_grid .metric-card .metric-sub {line-height:1.45; max-height:2.9em; overflow:hidden;}
+.st-key-pp_cards_grid .metric-card .metric-hint, .st-key-dash_cards_grid .metric-card .metric-hint {margin-top:auto; padding-top:6px; line-height:1.2; white-space:nowrap;}
 .st-key-pp_cards_grid [data-testid="stHorizontalBlock"] {gap:14px !important; align-items:stretch !important;}
 .st-key-pp_cards_grid [data-testid="column"] {padding:0 2px !important;}
 .st-key-pp_cards_grid .metric-card {height:100%;}
@@ -424,6 +427,27 @@ def metric_card_link(label, value, sub, card_key, active_key="", tone=""):
 
 def set_flash(kind, msg):
     st.session_state["flash"] = (kind, msg)
+
+
+def _df_to_csv_bytes(df):
+    try:
+        return df.to_csv(index=False).encode("utf-8-sig")
+    except Exception:
+        return b""
+
+
+def export_button(df, filename, key, label="导出明细 CSV（Excel 可打开）"):
+    """统一明细台账导出按钮：DataFrame -> UTF-8-SIG CSV；空表不渲染。"""
+    try:
+        if df is None or len(df) == 0:
+            return
+    except Exception:
+        pass
+    try:
+        st.download_button(label, data=_df_to_csv_bytes(df), file_name=filename,
+                           mime="text/csv", key=key)
+    except Exception:
+        pass
 
 
 def clear_widget_state(*keys):
@@ -706,115 +730,206 @@ def render_sidebar():
 def page_dashboard():
     st.title("科室看板")
     show_flash()
-    d = dashboard.dashboard_data()
-    card = ss.get("dash_card_active") or ""
-    card_defs = [
-        ("total", "总人数", "%d 人" % d["total"], "医生 %d · 护士 %d · 医助 %d" % (
-            d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"]), ""),
-        ("today", "今日出勤", "%d 人" % d["today_work_count"], "%s 排班口径；其中夜班在岗 %d 人；在岗池 %d 人" % (
-            rules.fmt_md(d["today"]), d["today_night"], d["in_pool_count"]), ""),
-        ("gaps", "待替班缺口", "%d 个" % d["pending_gap_count"],
-         "请假批准后自动生成" + ("；" + "、".join("%s %s" % (g["person_name"], rules.fmt_md(g["gap_date"])) for g in d["pending_gaps"][:3]) if d["pending_gaps"] else ""), "amber"),
-        ("surgery", "本月手术台次", "%d 台" % d["month_surgery_total"], "%s 月 · 在岗医生月度工作量汇总（支援中不计）" % d["month"], "violet"),
-    ]
-    with st.container(key="dash_cards_grid"):
-        _dcols = st.columns(4)
-        for i, (ckey, clabel, cval, csub, ctone) in enumerate(card_defs):
-            with _dcols[i]:
-                with st.container(key="dash_card_wrap_%s" % ckey):
-                    html(metric_card_link(clabel, cval, csub, ckey, card, tone=ctone))
-                    if st.button("查看%s明细" % clabel, key="dash_card_%s" % ckey):
-                        ss["dash_card_active"] = ckey if ss.get("dash_card_active") != ckey else ""
-                        st.rerun()
+    _bounds = dashboard.audited_bounds()
+    if _bounds.get("has"):
+        _min_d = db.parse_date(_bounds["min_date"]); _max_d = db.parse_date(_bounds["max_date"])
+        _def_s = db.parse_date(_bounds["default_start"]); _def_e = db.parse_date(_bounds["default_end"])
+        _cs = ss.get("dash_audit_start"); _ce = ss.get("dash_audit_end")
+        if not isinstance(_cs, date) or _cs < _min_d or _cs > _max_d:
+            ss["dash_audit_start"] = _def_s
+        if not isinstance(_ce, date) or _ce < _min_d or _ce > _max_d:
+            ss["dash_audit_end"] = _def_e
+        d = dashboard.dashboard_data(ss["dash_audit_start"].isoformat(), ss["dash_audit_end"].isoformat())
+    else:
+        ss.pop("dash_audit_start", None); ss.pop("dash_audit_end", None)
+        d = dashboard.dashboard_data()
 
-    if card:
-        panel = []
-        if card == "total":
-            _persons = d.get("persons") or []
-            _n_in = len([p for p in _persons if p.get("status") == "在岗"])
-            _n_sup = len([p for p in _persons if p.get("status") == "支援中"])
-            _n_other = len(_persons) - _n_in - _n_sup
-            panel.append('<b>总人数明细（%d 人）</b><div style="clear:both;"></div>' % len(_persons))
-            panel.append('<div class="small-note" style="margin-top:6px;">类别构成：医生 <b>%d</b> 人 / 护士 <b>%d</b> 人 / 医助 <b>%d</b> 人；状态：在岗 <b>%d</b> 人、支援中 <b>%d</b> 人%s。</div>' % (
-                d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"], _n_in, _n_sup,
-                ("、其他 %d 人" % _n_other) if _n_other else ""))
-            _trows = []
-            for _i, p in enumerate(_persons, 1):
-                _st_kind = "green" if p.get("status") == "在岗" else ("yellow" if p.get("status") == "支援中" else "red")
-                _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                    _i, esc(p.get("name") or ""), esc(p.get("category") or ""), esc(p.get("title") or "—"),
-                    esc(p.get("group_name") or "—"), esc(p.get("nurse_level") or "—"),
-                    badge(p.get("status") or "—", _st_kind), esc(p.get("account") or "—")))
-            panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>类别</th><th>职称</th><th>组别</th><th>护理层级</th><th>状态</th><th>账号</th></tr>%s</table></div>' % "".join(_trows))
-            panel.append('<div class="small-note" style="margin-top:6px;">合计：共 %d 人（医生 %d / 护士 %d / 医助 %d）。</div>' % (
-                len(_persons), d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"]))
-        elif card == "today":
-            _tws = d.get("today_work_rows") or []
-            panel.append('<b>今日出勤明细（%s，%d 人）</b><div style="clear:both;"></div>' % (esc(rules.fmt_md(d["today"])), len(_tws)))
-            panel.append('<div class="small-note" style="margin-top:6px;">口径：当日排班为非「休」且在岗人员（按 %s 月排班）；其中夜班在岗 <b>%d</b> 人（N 班 / 病房夜班 / 急诊夜班）；在岗池 <b>%d</b> 人（不含支援中）。</div>' % (
-                esc(d["month"]), int(d.get("today_night") or 0), int(d.get("in_pool_count") or 0)))
-            if not _tws:
-                panel.append('<div class="ok-box" style="margin-top:8px;">%s 暂无在岗排班记录。</div>' % esc(rules.fmt_md(d["today"])))
-            else:
-                _trows = []
-                for _i, r in enumerate(_tws, 1):
-                    _tl = r.get("title") or ""
-                    if r.get("nurse_level"):
-                        _tl = (_tl + " / " if _tl else "") + r.get("nurse_level")
-                    _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                        _i, esc(r.get("name") or ""), esc(r.get("category") or ""), esc(_tl or "—"),
-                        esc(r.get("group_name") or "—"), esc(r.get("shift") or "—"),
-                        badge("夜班", "yellow") if r.get("is_night") else "—"))
-                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>类别</th><th>职称 / 层级</th><th>组别</th><th>当日班次</th><th>夜班标记</th></tr>%s</table></div>' % "".join(_trows))
-                panel.append('<div class="small-note" style="margin-top:6px;">合计：今日出勤 %d 人，其中夜班在岗 %d 人。</div>' % (len(_tws), len([r for r in _tws if r.get("is_night")])))
-        elif card == "gaps":
-            _gaps = d.get("pending_gaps") or []
-            panel.append('<b>待替班缺口明细（%d 个）</b><div style="clear:both;"></div>' % len(_gaps))
-            panel.append('<div class="small-note" style="margin-top:6px;">口径：请假 / 一般申请批准后自动生成待替班缺口（双周排班优先、其次月度排班）；由对应负责人（护士→护士长，医生/医助→科主任）选人确认补齐。</div>')
-            if not _gaps:
-                panel.append('<div class="ok-box" style="margin-top:8px;">当前无待替班缺口（请假批准后自动生成）。</div>')
-            else:
-                _trows = []
-                for _i, g in enumerate(_gaps, 1):
-                    _grp = g.get("home_group") or g.get("group_name") or "—"
-                    _scope = g.get("scope") or "月度"
-                    _period = g.get("period_key") or g.get("month") or "—"
-                    _trows.append('<tr><td>%d</td><td>%s</td><td>%s · %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                        _i, esc(g.get("person_name") or ""), esc(g.get("category") or ""), esc(_grp),
-                        esc(rules.fmt_md(g.get("gap_date") or "")), esc(g.get("shift") or ""),
-                        esc(_scope), esc(_period), badge(g.get("status") or "待替班", "yellow")))
-                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>人员</th><th>类别 · 组别</th><th>日期</th><th>班次</th><th>范围</th><th>周期 / 月份</th><th>状态</th></tr>%s</table></div>' % "".join(_trows))
-                panel.append('<div class="small-note" style="margin-top:6px;">合计：当前待替班缺口 %d 个。</div>' % len(_gaps))
-        elif card == "surgery":
-            _srows = d.get("surgery_rows") or []
-            panel.append('<b>本月手术台次明细（%s，%d 台）</b><div style="clear:both;"></div>' % (esc(str(d["month"])), int(d.get("month_surgery_total") or 0)))
-            panel.append('<div class="small-note" style="margin-top:6px;">口径：在岗医生月度工作量汇总（支援中不计）；统计在岗医生 <b>%d</b> 人。</div>' % len(_srows))
-            if not _srows:
-                panel.append('<div class="ok-box" style="margin-top:8px;">当前无在岗医生工作量数据。</div>')
-            else:
-                _trows = []
-                for _i, r in enumerate(_srows, 1):
-                    _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td><b>%d</b></td></tr>' % (
-                        _i, esc(r.get("name") or ""), esc(r.get("title") or "—"), esc(r.get("group_name") or "—"),
-                        int(r.get("surgery_count") or 0)))
-                _trows.append('<tr><td colspan="4" style="text-align:right;"><b>合计</b></td><td><b>%d</b></td></tr>' % int(d.get("month_surgery_total") or 0))
-                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>职称</th><th>组别</th><th>本月手术台次</th></tr>%s</table></div>' % "".join(_trows))
-                panel.append('<div class="small-note" style="margin-top:6px;">合计：%d 台（在岗医生 %d 人，支援中不计）。</div>' % (int(d.get("month_surgery_total") or 0), len(_srows)))
-        html('<div id="dash_card_detail" class="card" style="margin-top:10px;border-left:3px solid var(--primary);">%s</div>' % "".join(panel))
-        _dl1, _dl2 = st.columns([4.6, 1.2])
-        _dl1.caption("点击卡片或右侧按钮收起明细。")
-        if _dl2.button("收起明细 ×", key="btn_dash_card_close", use_container_width=True):
-            ss["dash_card_active"] = ""
-            st.rerun()
+    def _dash_card_cb(ckey):
+        ss["dash_card_active"] = ckey if ss.get("dash_card_active") != ckey else ""
 
-    st.subheader("夜班分布热力图（%s 月，颜色越深夜班越集中）" % d["month"])
+    def _dash_close_cb():
+        ss["dash_card_active"] = ""
+
+    @st.fragment
+    def _dash_cards_fragment():
+        card = ss.get("dash_card_active") or ""
+        card_defs = [
+            ("total", "总人数", "%d 人" % d["total"], "医生 %d · 护士 %d · 医助 %d" % (
+                d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"]), ""),
+            ("today", "今日出勤", "%d 人" % d["today_work_count"], "%s 排班口径；其中夜班在岗 %d 人；在岗池 %d 人" % (
+                rules.fmt_md(d["today"]), d["today_night"], d["in_pool_count"]), ""),
+            ("gaps", "待替班缺口", "%d 个" % d["pending_gap_count"],
+             "请假批准后自动生成" + ("；" + "、".join("%s %s" % (g["person_name"], rules.fmt_md(g["gap_date"])) for g in d["pending_gaps"][:3]) if d["pending_gaps"] else ""), "amber"),
+            ("surgery", "本月手术台次", "%d 台" % d["month_surgery_total"], "%s 月 · 在岗医生月度工作量汇总（支援中不计）" % d["month"], "violet"),
+        ]
+        with st.container(key="dash_cards_grid"):
+            _dcols = st.columns(4)
+            for i, (ckey, clabel, cval, csub, ctone) in enumerate(card_defs):
+                with _dcols[i]:
+                    with st.container(key="dash_card_wrap_%s" % ckey):
+                        html(metric_card_link(clabel, cval, csub, ckey, card, tone=ctone))
+                        st.button("查看%s明细" % clabel, key="dash_card_%s" % ckey,
+                                  on_click=_dash_card_cb, args=(ckey,))
+
+        if card:
+            panel = []
+            _exp_df = None; _exp_name = "看板明细"
+            if card == "total":
+                _persons = d.get("persons") or []
+                _n_in = len([p for p in _persons if p.get("status") == "在岗"])
+                _n_sup = len([p for p in _persons if p.get("status") == "支援中"])
+                _n_other = len(_persons) - _n_in - _n_sup
+                panel.append('<b>总人数明细（%d 人）</b><div style="clear:both;"></div>' % len(_persons))
+                panel.append('<div class="small-note" style="margin-top:6px;">类别构成：医生 <b>%d</b> 人 / 护士 <b>%d</b> 人 / 医助 <b>%d</b> 人；状态：在岗 <b>%d</b> 人、支援中 <b>%d</b> 人%s。</div>' % (
+                    d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"], _n_in, _n_sup,
+                    ("、其他 %d 人" % _n_other) if _n_other else ""))
+                _trows = []
+                _ed = []
+                for _i, p in enumerate(_persons, 1):
+                    _st_kind = "green" if p.get("status") == "在岗" else ("yellow" if p.get("status") == "支援中" else "red")
+                    _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                        _i, esc(p.get("name") or ""), esc(p.get("category") or ""), esc(p.get("title") or "—"),
+                        esc(p.get("group_name") or "—"), esc(p.get("nurse_level") or "—"),
+                        badge(p.get("status") or "—", _st_kind), esc(p.get("account") or "—")))
+                    _ed.append({"序号": _i, "姓名": p.get("name") or "", "类别": p.get("category") or "", "职称": p.get("title") or "",
+                                "组别": p.get("group_name") or "", "护理层级": p.get("nurse_level") or "",
+                                "状态": p.get("status") or "", "账号": p.get("account") or ""})
+                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>类别</th><th>职称</th><th>组别</th><th>护理层级</th><th>状态</th><th>账号</th></tr>%s</table></div>' % "".join(_trows))
+                panel.append('<div class="small-note" style="margin-top:6px;">合计：共 %d 人（医生 %d / 护士 %d / 医助 %d）。</div>' % (
+                    len(_persons), d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"]))
+                _exp_df = pd.DataFrame(_ed); _exp_name = "总人数明细"
+            elif card == "today":
+                _tws = d.get("today_work_rows") or []
+                panel.append('<b>今日出勤明细（%s，%d 人）</b><div style="clear:both;"></div>' % (esc(rules.fmt_md(d["today"])), len(_tws)))
+                panel.append('<div class="small-note" style="margin-top:6px;">口径：当日排班为非「休」且在岗人员（按 %s 月排班）；其中夜班在岗 <b>%d</b> 人（N 班 / 病房夜班 / 急诊夜班）；在岗池 <b>%d</b> 人（不含支援中）。</div>' % (
+                    esc(d["month"]), int(d.get("today_night") or 0), int(d.get("in_pool_count") or 0)))
+                if not _tws:
+                    panel.append('<div class="ok-box" style="margin-top:8px;">%s 暂无在岗排班记录。</div>' % esc(rules.fmt_md(d["today"])))
+                else:
+                    _trows = []; _ed = []
+                    for _i, r in enumerate(_tws, 1):
+                        _tl = r.get("title") or ""
+                        if r.get("nurse_level"):
+                            _tl = (_tl + " / " if _tl else "") + r.get("nurse_level")
+                        _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                            _i, esc(r.get("name") or ""), esc(r.get("category") or ""), esc(_tl or "—"),
+                            esc(r.get("group_name") or "—"), esc(r.get("shift") or "—"),
+                            badge("夜班", "yellow") if r.get("is_night") else "—"))
+                        _ed.append({"序号": _i, "姓名": r.get("name") or "", "类别": r.get("category") or "",
+                                    "职称/层级": _tl, "组别": r.get("group_name") or "", "当日班次": r.get("shift") or "",
+                                    "夜班标记": "夜班" if r.get("is_night") else ""})
+                    panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>类别</th><th>职称 / 层级</th><th>组别</th><th>当日班次</th><th>夜班标记</th></tr>%s</table></div>' % "".join(_trows))
+                    panel.append('<div class="small-note" style="margin-top:6px;">合计：今日出勤 %d 人，其中夜班在岗 %d 人。</div>' % (len(_tws), len([r for r in _tws if r.get("is_night")])))
+                    _exp_df = pd.DataFrame(_ed); _exp_name = "今日出勤明细"
+            elif card == "gaps":
+                _gaps = d.get("pending_gaps") or []
+                panel.append('<b>待替班缺口明细（%d 个）</b><div style="clear:both;"></div>' % len(_gaps))
+                panel.append('<div class="small-note" style="margin-top:6px;">口径：请假 / 一般申请批准后自动生成待替班缺口（双周排班优先、其次月度排班）；由对应负责人（护士→护士长，医生/医助→科主任）选人确认补齐。</div>')
+                if not _gaps:
+                    panel.append('<div class="ok-box" style="margin-top:8px;">当前无待替班缺口（请假批准后自动生成）。</div>')
+                else:
+                    _trows = []; _ed = []
+                    for _i, g in enumerate(_gaps, 1):
+                        _grp = g.get("home_group") or g.get("group_name") or "—"
+                        _scope = g.get("scope") or "月度"
+                        _period = g.get("period_key") or g.get("month") or "—"
+                        _trows.append('<tr><td>%d</td><td>%s</td><td>%s · %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                            _i, esc(g.get("person_name") or ""), esc(g.get("category") or ""), esc(_grp),
+                            esc(rules.fmt_md(g.get("gap_date") or "")), esc(g.get("shift") or ""),
+                            esc(_scope), esc(_period), badge(g.get("status") or "待替班", "yellow")))
+                        _ed.append({"序号": _i, "人员": g.get("person_name") or "", "类别": g.get("category") or "",
+                                    "组别": _grp, "日期": g.get("gap_date") or "", "班次": g.get("shift") or "",
+                                    "范围": _scope, "周期/月份": _period, "状态": g.get("status") or "待替班"})
+                    panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>人员</th><th>类别 · 组别</th><th>日期</th><th>班次</th><th>范围</th><th>周期 / 月份</th><th>状态</th></tr>%s</table></div>' % "".join(_trows))
+                    panel.append('<div class="small-note" style="margin-top:6px;">合计：当前待替班缺口 %d 个。</div>' % len(_gaps))
+                    _exp_df = pd.DataFrame(_ed); _exp_name = "待替班缺口明细"
+            elif card == "surgery":
+                _srows = d.get("surgery_rows") or []
+                panel.append('<b>本月手术台次明细（%s，%d 台）</b><div style="clear:both;"></div>' % (esc(str(d["month"])), int(d.get("month_surgery_total") or 0)))
+                panel.append('<div class="small-note" style="margin-top:6px;">口径：在岗医生月度工作量汇总（支援中不计）；统计在岗医生 <b>%d</b> 人。</div>' % len(_srows))
+                if not _srows:
+                    panel.append('<div class="ok-box" style="margin-top:8px;">当前无在岗医生工作量数据。</div>')
+                else:
+                    _trows = []; _ed = []
+                    for _i, r in enumerate(_srows, 1):
+                        _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td><b>%d</b></td></tr>' % (
+                            _i, esc(r.get("name") or ""), esc(r.get("title") or "—"), esc(r.get("group_name") or "—"),
+                            int(r.get("surgery_count") or 0)))
+                        _ed.append({"序号": _i, "姓名": r.get("name") or "", "职称": r.get("title") or "",
+                                    "组别": r.get("group_name") or "", "本月手术台次": int(r.get("surgery_count") or 0)})
+                    _trows.append('<tr><td colspan="4" style="text-align:right;"><b>合计</b></td><td><b>%d</b></td></tr>' % int(d.get("month_surgery_total") or 0))
+                    panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>职称</th><th>组别</th><th>本月手术台次</th></tr>%s</table></div>' % "".join(_trows))
+                    panel.append('<div class="small-note" style="margin-top:6px;">合计：%d 台（在岗医生 %d 人，支援中不计）。</div>' % (int(d.get("month_surgery_total") or 0), len(_srows)))
+                    _ed.append({"序号": "合计", "姓名": "", "职称": "", "组别": "", "本月手术台次": int(d.get("month_surgery_total") or 0)})
+                    _exp_df = pd.DataFrame(_ed); _exp_name = "本月手术台次明细"
+            html('<div id="dash_card_detail" class="card" style="margin-top:10px;border-left:3px solid var(--primary);">%s</div>' % "".join(panel))
+            _dl1, _dl2 = st.columns([4.6, 1.2])
+            _dl1.caption("点击卡片或右侧按钮收起明细。")
+            _dl2.button("收起明细 ×", key="btn_dash_card_close", use_container_width=True, on_click=_dash_close_cb)
+            if _exp_df is not None and len(_exp_df) > 0:
+                export_button(_exp_df, "%s_%s.csv" % (_exp_name, d["today"]), "btn_dash_detail_export")
+
+    _dash_cards_fragment()
+
+    # ---------------- 已审核总排班（按时间段查看） ----------------
+    st.subheader("已审核总排班（按时间段查看）")
+    _aud = d.get("audited") or {}
+    _b = d.get("audit_bounds") or {}
+    if not _b.get("has"):
+        html('<div class="info-box">暂无已审核发布的排班。请先在「智能排班」完成月度排班发布或双周排班双签发布。</div>')
+    else:
+        _min_d = db.parse_date(_b["min_date"]); _max_d = db.parse_date(_b["max_date"])
+        _c1, _c2, _c3 = st.columns([1.05, 1.05, 2.4])
+        _sel_start = _c1.date_input("开始日期（已审核排班）",
+                                    min_value=_min_d, max_value=_max_d, key="dash_audit_start", format="YYYY-MM-DD")
+        _sel_end = _c2.date_input("结束日期（已审核排班）",
+                                  min_value=_min_d, max_value=_max_d, key="dash_audit_end", format="YYYY-MM-DD")
+        _latest = _b.get("latest") or {}
+        _c3.markdown('<div class="small-note" style="margin-top:26px;">最新审核排班：<b>%s</b>（发布人 %s · %s）<br/>可选范围：%s ~ %s；仅纳入已发布月度排班与已双签发布双周排班，草稿/待审核不显示。</div>' % (
+            esc(_latest.get("label") or "—"), esc(_latest.get("published_by") or "—"), esc(_latest.get("published_at") or "—"),
+            esc(_b.get("min_date") or ""), esc(_b.get("max_date") or "")), unsafe_allow_html=True)
+        if _sel_start > _sel_end:
+            html('<div class="warn-box">开始日期不能晚于结束日期，请调整时间段。</div>')
+        elif not _aud.get("ok"):
+            html('<div class="info-box">%s</div>' % esc(_aud.get("msg") or "暂无已审核排班"))
+        else:
+            if _aud.get("sources"):
+                _src_parts = []
+                for _su in _aud["sources"]:
+                    _m = _su.get("meta") or {}
+                    _dts = _su.get("dates") or []
+                    if _dts:
+                        _src_parts.append("%s（%s ~ %s；发布人 %s；%s）" % (
+                            _m.get("label") or "", _dts[0], _dts[-1], _m.get("published_by") or "—", _m.get("published_at") or "—"))
+                html('<div class="small-note" style="margin:4px 0 8px 0;">当前时间段来源：%s。同一日期若月度与双周均已审核，取发布时间较新者（同时间月度优先）。</div>' % esc("；".join(_src_parts)))
+            if not _aud.get("rows"):
+                html('<div class="info-box">所选时间段暂无已审核排班记录。</div>')
+            else:
+                _aud_n = len(set(r["person_id"] for r in _aud["rows"]))
+                html('<div class="ok-box" style="margin-top:6px;">已审核总排班：%s 共 <b>%d</b> 天 · 涉及 <b>%d</b> 人 · <b>%d</b> 条班次记录（审核状态：已审核发布）。</div>' % (
+                    esc("%s ~ %s" % (_aud["start"], _aud["end"])), len(_aud["dates"]), _aud_n, len(_aud["rows"])))
+                html(schedule_table_html(d["month"], d["persons"], _aud["rows"], [], {}, dates=_aud["dates"]))
+                _pmap = {p["id"]: p for p in d["persons"]}
+                _exp_rows = []
+                for _r in sorted(_aud["rows"], key=lambda x: (x["work_date"], _pmap.get(x["person_id"], {}).get("name") or "")):
+                    _pp = _pmap.get(_r["person_id"]) or {}
+                    _exp_rows.append({
+                        "日期": _r["work_date"], "星期": WD_CN[db.parse_date(_r["work_date"]).weekday()],
+                        "姓名": _pp.get("name") or "", "类别": _pp.get("category") or "",
+                        "职称": _pp.get("title") or "", "组别": _r.get("group_name") or _pp.get("group_name") or "",
+                        "班次": _r["shift"], "排班来源": _r.get("source_label") or "",
+                        "审核发布人": _r.get("published_by") or "", "审核发布时间": _r.get("published_at") or "",
+                    })
+                export_button(pd.DataFrame(_exp_rows), "已审核总排班_%s_%s.csv" % (_aud["start"], _aud["end"]), "btn_dash_audit_export")
+
+    st.subheader("夜班分布热力图（%s · 最新审核排班，颜色越深夜班越集中）" % (d.get("heat_label") or d["month"]))
     html('<div class="legend">'
          '<span><span class="box" style="background:linear-gradient(135deg,#ffc46b,#ff8a7a);"></span>N 班 / 病房夜班·一线 / 急诊夜班·一线</span>'
          '<span><span class="box" style="background:#c2477a;"></span>病房夜班·二线 / 急诊夜班·二线</span>'
          '<span><span class="box" style="background:#0f0b18;"></span>白班（A/P/手术/门诊/跟台等）</span>'
          '<span><span class="box" style="background:#0a0712;"></span>休</span>'
          '<span>（悬停单元格查看当日班次）</span></div>')
-    if d["heat_rows"]:
+    if d["heat_rows"] and d.get("heat_dates"):
         head = '<tr><th class="namecol">人员</th>' + "".join('<th>%d</th>' % int(ds[-2:]) for ds in d["heat_dates"]) + '<th>夜班合计</th></tr>'
         head2 = '<tr><th class="namecol">星期</th>' + "".join('<th>%s</th>' % WD_CN[db.parse_date(ds).weekday()][1] for ds in d["heat_dates"]) + '<th>—</th></tr>'
         body = []
@@ -835,7 +950,7 @@ def page_dashboard():
                 esc(p["name"]), esc(p.get("group_name") or ""), esc(lv), "".join(cells), hr["night_count"]))
         html('<div class="heat-wrap"><table class="heat">' + head + head2 + "".join(body) + "</table></div>")
     else:
-        st.info("暂无本月排班数据。")
+        st.info("暂无已审核排班数据。")
 
     left, right = st.columns([1.05, 1.0])
     with left:
@@ -857,6 +972,7 @@ def page_dashboard():
                               "起止": "%s 至 %s" % (rules.fmt_md(lv["start_date"]), rules.fmt_md(lv["end_date"])),
                               "天数": lv["days"], "状态": lv["status"], "基于排班": lv["basis_month"]})
             st.dataframe(pd.DataFrame(lrows), use_container_width=True, hide_index=True)
+            export_button(pd.DataFrame(lrows), "看板_请假申请记录.csv", "btn_dash_leave_export")
         else:
             st.caption("暂无请假申请记录。")
 
@@ -933,6 +1049,7 @@ def page_persons():
         })
     st.caption("共 %d 人（当前筛选显示 %d 人）。" % (len(persons), len(flist)))
     st.dataframe(pd.DataFrame(trows), use_container_width=True, hide_index=True)
+    export_button(pd.DataFrame(trows), "人员档案台账.csv", "btn_persons_export")
 
     left, right = st.columns([1, 1])
     with left:
@@ -1040,8 +1157,8 @@ def date_label(ds):
     return "%s（%s）" % (ds, WD_CN[db.parse_date(ds).weekday()])
 
 
-def schedule_table_html(month, persons, rows, vs, gap_map):
-    dates = [d.isoformat() for d in db.month_dates(month)]
+def schedule_table_html(month, persons, rows, vs, gap_map, dates=None):
+    dates = list(dates) if dates else [d.isoformat() for d in db.month_dates(month)]
     lk = sch.rows_lookup(rows)
     viol_cells = {}
     for v in vs:
@@ -1175,135 +1292,159 @@ def page_preplan():
         pc1.caption("暂无可选双周周期。")
     pre = preplan.precheck_period(period_key) if period_key else {
         "conditions": [], "total_conditions": 0, "total_persons": 0, "total_person_days": 0, "risks": [], "info": {}}
-    # 指标卡可点击展开明细：由 session_state["pp_card_active"] 控制（原生按钮点击 rerun，不跳转 URL、保持登录会话）
-    card = ss.get("pp_card_active") or ""
-    if card not in ("valid", "persons", "days", "risks"):
-        card = ""
-    total_days = sum(int(c.get("days") or 0) for c in active)
-    person_ids = []
-    for c in active:
-        if c["person_id"] not in person_ids:
-            person_ids.append(c["person_id"])
-    card_defs = [
-        ("valid", "有效登记", "%d 条" % len(active), "全部有效事前登记", ""),
-        ("persons", "涉及人员", "%d 人" % len(person_ids), "按人员去重", ""),
-        ("days", "累计天数", "%d 天" % total_days, "有效登记天数合计", ""),
-        ("risks", "预检风险", "%d 项" % len(pre.get("risks") or []),
-         "预检周期 %s ~ %s" % ((pre.get("info") or {}).get("start_date") or "—", (pre.get("info") or {}).get("end_date") or "—"),
-         "amber" if pre.get("risks") else ""),
-    ]
-    with st.container(key="pp_cards_grid"):
-        cols_pp = st.columns(4)
-        for i, (ckey, clabel, cval, csub, ctone) in enumerate(card_defs):
-            with cols_pp[i]:
-                with st.container(key="pp_card_wrap_%s" % ckey):
-                    html(metric_card_link(clabel, cval, csub, ckey, card, tone=ctone))
-                    if st.button("查看%s明细" % clabel, key="pp_card_%s" % ckey):
-                        ss["pp_card_active"] = ckey if ss.get("pp_card_active") != ckey else ""
-                        st.rerun()
+    def _pp_card_cb(ckey):
+        ss["pp_card_active"] = ckey if ss.get("pp_card_active") != ckey else ""
 
-    # 点击指标卡后的明细面板（ss["pp_card_active"] = valid|persons|days|risks，由原生按钮切换）
-    if card:
-        def _pp_person_meta(pid):
-            pp = p_by_id.get(pid)
-            if not pp:
-                return "—"
-            grp = pp.get("group_name") or "—"
-            return "%s · %s · %s" % (pp.get("category") or "—", pp.get("title") or "—", grp)
+    def _pp_close_cb():
+        ss["pp_card_active"] = ""
 
-        def _pp_dates_str(s, e):
+    @st.fragment
+    def _pp_cards_fragment():
+        # 指标卡可点击展开明细：由 session_state["pp_card_active"] 控制（原生按钮点击 rerun，不跳转 URL、保持登录会话）
+        card = ss.get("pp_card_active") or ""
+        if card not in ("valid", "persons", "days", "risks"):
+            card = ""
+        total_days = sum(int(c.get("days") or 0) for c in active)
+        person_ids = []
+        for c in active:
+            if c["person_id"] not in person_ids:
+                person_ids.append(c["person_id"])
+        card_defs = [
+            ("valid", "有效登记", "%d 条" % len(active), "全部有效事前登记", ""),
+            ("persons", "涉及人员", "%d 人" % len(person_ids), "按人员去重", ""),
+            ("days", "累计天数", "%d 天" % total_days, "有效登记天数合计", ""),
+            ("risks", "预检风险", "%d 项" % len(pre.get("risks") or []),
+             "预检周期 %s ~ %s" % ((pre.get("info") or {}).get("start_date") or "—", (pre.get("info") or {}).get("end_date") or "—"),
+             "amber" if pre.get("risks") else ""),
+        ]
+        with st.container(key="pp_cards_grid"):
+            cols_pp = st.columns(4)
+            for i, (ckey, clabel, cval, csub, ctone) in enumerate(card_defs):
+                with cols_pp[i]:
+                    with st.container(key="pp_card_wrap_%s" % ckey):
+                        html(metric_card_link(clabel, cval, csub, ckey, card, tone=ctone))
+                        st.button("查看%s明细" % clabel, key="pp_card_%s" % ckey,
+                                  on_click=_pp_card_cb, args=(ckey,))
+
+        # 点击指标卡后的明细面板（ss["pp_card_active"] = valid|persons|days|risks，由原生按钮切换）
+        if card:
+            def _pp_person_meta(pid):
+                pp = p_by_id.get(pid)
+                if not pp:
+                    return "—"
+                grp = pp.get("group_name") or "—"
+                return "%s · %s · %s" % (pp.get("category") or "—", pp.get("title") or "—", grp)
+
+            def _pp_dates_str(s, e):
+                try:
+                    d = db.parse_date(s)
+                    ed = db.parse_date(e)
+                except Exception:
+                    return "%s ~ %s" % (s, e)
+                out = []
+                cur = d
+                while cur <= ed and len(out) < 31:
+                    out.append(cur.isoformat())
+                    cur = cur + timedelta(days=1)
+                txt = "、".join(out)
+                if cur <= ed:
+                    txt += "…"
+                return txt
+
+            panel = []
+            if card == "valid":
+                panel.append('<b>有效登记明细（%d 条）</b><div style="clear:both;"></div>' % len(active))
+                if not active:
+                    panel.append('<div class="ok-box" style="margin-top:8px;">当前无有效事前登记。</div>')
+                else:
+                    vrows = []
+                    for c in active:
+                        pp = p_by_id.get(c["person_id"])
+                        vrows.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                            esc(c.get("person_name") or ""), esc(_pp_person_meta(c["person_id"])),
+                            badge(c.get("reason_type") or "", "blue"),
+                            esc(rules.fmt_md(c["start_date"])), esc(rules.fmt_md(c["end_date"])), int(c.get("days") or 0),
+                            esc(c.get("detail") or ""), esc(c.get("operator") or c.get("created_by") or ""), esc(c.get("created_at") or "")))
+                    panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>姓名（全称）</th><th>类别 / 职称 · 组别</th><th>事由类别</th><th>开始日期</th><th>结束日期</th><th>天数</th><th>具体事由</th><th>登记人</th><th>登记时间</th></tr>%s</table></div>' % "".join(vrows))
+                    panel.append('<div class="small-note" style="margin-top:6px;">合计：共 %d 条 / %d 人 / %d 天。</div>' % (len(active), len(person_ids), total_days))
+            elif card == "persons":
+                panel.append('<b>涉及人员明细（%d 人）</b><div style="clear:both;"></div>' % len(person_ids))
+                if not person_ids:
+                    panel.append('<div class="ok-box" style="margin-top:8px;">当前无有效事前登记。</div>')
+                else:
+                    prows = []
+                    for pid in person_ids:
+                        items = [c for c in active if c["person_id"] == pid]
+                        pname = items[0].get("person_name") or ""
+                        segs = []
+                        for c in items:
+                            segs.append("%s %s 至 %s（%d 天）" % (
+                                c.get("reason_type") or "", rules.fmt_md(c["start_date"]), rules.fmt_md(c["end_date"]), int(c.get("days") or 0)))
+                        pdays = sum(int(c.get("days") or 0) for c in items)
+                        prows.append('<tr><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%d</td></tr>' % (
+                            esc(pname), esc(_pp_person_meta(pid)), len(items), esc("；".join(segs)), pdays))
+                    panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>姓名（全称）</th><th>类别 / 职称 · 组别</th><th>登记条数</th><th>事由与时段</th><th>合计天数</th></tr>%s</table></div>' % "".join(prows))
+                    panel.append('<div class="small-note" style="margin-top:6px;">合计：%d 人 / %d 条 / %d 天。</div>' % (len(person_ids), len(active), total_days))
+            elif card == "days":
+                panel.append('<b>累计天数明细（%d 天）</b><div style="clear:both;"></div>' % total_days)
+                if not active:
+                    panel.append('<div class="ok-box" style="margin-top:8px;">当前无有效事前登记。</div>')
+                else:
+                    drows = []
+                    for i, c in enumerate(active, 1):
+                        drows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td></tr>' % (
+                            i, esc(c.get("person_name") or ""), badge(c.get("reason_type") or "", "blue"),
+                            esc(rules.fmt_md(c["start_date"])), esc(rules.fmt_md(c["end_date"])), int(c.get("days") or 0),
+                            esc(_pp_dates_str(c["start_date"], c["end_date"]))))
+                    panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>事由类别</th><th>开始</th><th>结束</th><th>天数</th><th>具体日期</th></tr>%s</table></div>' % "".join(drows))
+                    panel.append('<div class="small-note" style="margin-top:6px;">合计：共 %d 天（%d 条登记）。</div>' % (total_days, len(active)))
+            elif card == "risks":
+                risks = pre.get("risks") or []
+                pinfo = pre.get("info") or {}
+                p_start = pinfo.get("start_date") or "—"
+                p_end = pinfo.get("end_date") or "—"
+                panel.append('<b>预检风险明细（%d 项）</b><div style="clear:both;"></div>' % len(risks))
+                panel.append('<div class="small-note" style="margin-top:6px;">预检周期：<b>%s ~ %s</b>；覆盖本周期有效登记 <b>%d</b> 条 / 涉及 <b>%d</b> 人 / 预计规避 <b>%d</b> 人天。</div>' % (
+                    esc(str(p_start)), esc(str(p_end)), int(pre.get("total_conditions") or 0), int(pre.get("total_persons") or 0), int(pre.get("total_person_days") or 0)))
+                if not risks:
+                    panel.append('<div class="ok-box" style="margin-top:8px;">预检周期 %s ~ %s：未发现结构性风险（N2+ 人力缺口 0 项、二线搭班缺口 0 项）。</div>' % (esc(str(p_start)), esc(str(p_end))))
+                else:
+                    rrows = []
+                    for rk in risks:
+                        rtype = rk.get("type") or "风险"
+                        if "N2" in rtype:
+                            adv = "调整事前登记 / 协调同组 N2+ 护士；规则引擎生成草稿时将尝试自动重排补位"
+                        elif "二线" in rtype:
+                            adv = "协调主治及以上医生二线听班 / 调整登记；规则引擎生成草稿时将尝试自动重排补位"
+                        else:
+                            adv = "调整事前登记 / 协调人员"
+                        rrows.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                            badge(rtype, "yellow"), esc(str(rk.get("date") or "")), esc(rk.get("message") or ""), esc(adv)))
+                    panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>风险类型</th><th>日期</th><th>说明</th><th>处理建议</th></tr>%s</table></div>' % "".join(rrows))
+                    panel.append('<div class="small-note" style="margin-top:6px;">共 %d 项风险。</div>' % len(risks))
+            html('<div id="pp_card_detail" class="card" style="margin-top:10px;border-left:3px solid var(--primary);">%s</div>' % "".join(panel))
+            _cl1, _cl2 = st.columns([4.6, 1.2])
+            _cl1.caption("点击卡片或右侧按钮收起明细。")
+            _cl2.button("收起明细 ×", key="btn_pp_card_close", use_container_width=True, on_click=_pp_close_cb)
+
+        if card:
+            # 明细区导出按钮
             try:
-                d = db.parse_date(s)
-                ed = db.parse_date(e)
+                if card == "valid":
+                    _edf = pd.DataFrame([{"姓名": c.get("person_name") or "", "类别/职称/组别": _pp_person_meta(c["person_id"]),
+                                          "事由类别": c.get("reason_type") or "", "开始日期": c.get("start_date") or "",
+                                          "结束日期": c.get("end_date") or "", "天数": c.get("days") or 0,
+                                          "具体事由": c.get("detail") or "", "登记人": c.get("operator") or c.get("created_by") or "",
+                                          "登记时间": c.get("created_at") or ""} for c in active])
+                    export_button(_edf, "排班前有效登记明细.csv", "btn_pp_detail_export")
+                elif card == "risks":
+                    _edf = pd.DataFrame([{"风险类型": rk.get("type") or "", "日期": rk.get("date") or "",
+                                          "说明": rk.get("message") or ""} for rk in (pre.get("risks") or [])])
+                    export_button(_edf, "排班前预检风险明细.csv", "btn_pp_detail_export")
             except Exception:
-                return "%s ~ %s" % (s, e)
-            out = []
-            cur = d
-            while cur <= ed and len(out) < 31:
-                out.append(cur.isoformat())
-                cur = cur + timedelta(days=1)
-            txt = "、".join(out)
-            if cur <= ed:
-                txt += "…"
-            return txt
+                pass
 
-        panel = []
-        if card == "valid":
-            panel.append('<b>有效登记明细（%d 条）</b><div style="clear:both;"></div>' % len(active))
-            if not active:
-                panel.append('<div class="ok-box" style="margin-top:8px;">当前无有效事前登记。</div>')
-            else:
-                vrows = []
-                for c in active:
-                    pp = p_by_id.get(c["person_id"])
-                    vrows.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                        esc(c.get("person_name") or ""), esc(_pp_person_meta(c["person_id"])),
-                        badge(c.get("reason_type") or "", "blue"),
-                        esc(rules.fmt_md(c["start_date"])), esc(rules.fmt_md(c["end_date"])), int(c.get("days") or 0),
-                        esc(c.get("detail") or ""), esc(c.get("operator") or c.get("created_by") or ""), esc(c.get("created_at") or "")))
-                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>姓名（全称）</th><th>类别 / 职称 · 组别</th><th>事由类别</th><th>开始日期</th><th>结束日期</th><th>天数</th><th>具体事由</th><th>登记人</th><th>登记时间</th></tr>%s</table></div>' % "".join(vrows))
-                panel.append('<div class="small-note" style="margin-top:6px;">合计：共 %d 条 / %d 人 / %d 天。</div>' % (len(active), len(person_ids), total_days))
-        elif card == "persons":
-            panel.append('<b>涉及人员明细（%d 人）</b><div style="clear:both;"></div>' % len(person_ids))
-            if not person_ids:
-                panel.append('<div class="ok-box" style="margin-top:8px;">当前无有效事前登记。</div>')
-            else:
-                prows = []
-                for pid in person_ids:
-                    items = [c for c in active if c["person_id"] == pid]
-                    pname = items[0].get("person_name") or ""
-                    segs = []
-                    for c in items:
-                        segs.append("%s %s 至 %s（%d 天）" % (
-                            c.get("reason_type") or "", rules.fmt_md(c["start_date"]), rules.fmt_md(c["end_date"]), int(c.get("days") or 0)))
-                    pdays = sum(int(c.get("days") or 0) for c in items)
-                    prows.append('<tr><td>%s</td><td>%s</td><td>%d</td><td>%s</td><td>%d</td></tr>' % (
-                        esc(pname), esc(_pp_person_meta(pid)), len(items), esc("；".join(segs)), pdays))
-                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>姓名（全称）</th><th>类别 / 职称 · 组别</th><th>登记条数</th><th>事由与时段</th><th>合计天数</th></tr>%s</table></div>' % "".join(prows))
-                panel.append('<div class="small-note" style="margin-top:6px;">合计：%d 人 / %d 条 / %d 天。</div>' % (len(person_ids), len(active), total_days))
-        elif card == "days":
-            panel.append('<b>累计天数明细（%d 天）</b><div style="clear:both;"></div>' % total_days)
-            if not active:
-                panel.append('<div class="ok-box" style="margin-top:8px;">当前无有效事前登记。</div>')
-            else:
-                drows = []
-                for i, c in enumerate(active, 1):
-                    drows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%s</td></tr>' % (
-                        i, esc(c.get("person_name") or ""), badge(c.get("reason_type") or "", "blue"),
-                        esc(rules.fmt_md(c["start_date"])), esc(rules.fmt_md(c["end_date"])), int(c.get("days") or 0),
-                        esc(_pp_dates_str(c["start_date"], c["end_date"]))))
-                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>事由类别</th><th>开始</th><th>结束</th><th>天数</th><th>具体日期</th></tr>%s</table></div>' % "".join(drows))
-                panel.append('<div class="small-note" style="margin-top:6px;">合计：共 %d 天（%d 条登记）。</div>' % (total_days, len(active)))
-        elif card == "risks":
-            risks = pre.get("risks") or []
-            pinfo = pre.get("info") or {}
-            p_start = pinfo.get("start_date") or "—"
-            p_end = pinfo.get("end_date") or "—"
-            panel.append('<b>预检风险明细（%d 项）</b><div style="clear:both;"></div>' % len(risks))
-            panel.append('<div class="small-note" style="margin-top:6px;">预检周期：<b>%s ~ %s</b>；覆盖本周期有效登记 <b>%d</b> 条 / 涉及 <b>%d</b> 人 / 预计规避 <b>%d</b> 人天。</div>' % (
-                esc(str(p_start)), esc(str(p_end)), int(pre.get("total_conditions") or 0), int(pre.get("total_persons") or 0), int(pre.get("total_person_days") or 0)))
-            if not risks:
-                panel.append('<div class="ok-box" style="margin-top:8px;">预检周期 %s ~ %s：未发现结构性风险（N2+ 人力缺口 0 项、二线搭班缺口 0 项）。</div>' % (esc(str(p_start)), esc(str(p_end))))
-            else:
-                rrows = []
-                for rk in risks:
-                    rtype = rk.get("type") or "风险"
-                    if "N2" in rtype:
-                        adv = "调整事前登记 / 协调同组 N2+ 护士；规则引擎生成草稿时将尝试自动重排补位"
-                    elif "二线" in rtype:
-                        adv = "协调主治及以上医生二线听班 / 调整登记；规则引擎生成草稿时将尝试自动重排补位"
-                    else:
-                        adv = "调整事前登记 / 协调人员"
-                    rrows.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-                        badge(rtype, "yellow"), esc(str(rk.get("date") or "")), esc(rk.get("message") or ""), esc(adv)))
-                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>风险类型</th><th>日期</th><th>说明</th><th>处理建议</th></tr>%s</table></div>' % "".join(rrows))
-                panel.append('<div class="small-note" style="margin-top:6px;">共 %d 项风险。</div>' % len(risks))
-        html('<div id="pp_card_detail" class="card" style="margin-top:10px;border-left:3px solid var(--primary);">%s</div>' % "".join(panel))
-        _cl1, _cl2 = st.columns([4.6, 1.2])
-        _cl1.caption("点击卡片或右侧按钮收起明细。")
-        if _cl2.button("收起明细 ×", key="btn_pp_card_close", use_container_width=True):
-            ss["pp_card_active"] = ""
-            st.rerun()
+    _pp_cards_fragment()
 
     st.subheader("一、新增事前登记")
     in_pool = [p for p in persons if p["status"] == "在岗"]
@@ -1426,6 +1567,12 @@ def page_preplan():
 
     st.divider()
     st.subheader("二、排班前登记台账（有效登记 %d 条）" % len(active))
+    if active:
+        _pp_ledger = pd.DataFrame([{"姓名": c.get("person_name") or "", "事由类别": c.get("reason_type") or "",
+                                    "开始日期": c.get("start_date") or "", "结束日期": c.get("end_date") or "",
+                                    "天数": c.get("days") or 0, "具体事由": c.get("detail") or "",
+                                    "登记人": c.get("created_by") or "", "登记时间": c.get("created_at") or ""} for c in active])
+        export_button(_pp_ledger, "排班前登记台账_有效.csv", "btn_pp_ledger_export")
     if not active:
         html('<div class="ok-box">当前无有效事前登记。</div>')
     for c in active:
@@ -1452,6 +1599,7 @@ def page_preplan():
                       "具体事由": r.get("detail") or "", "撤销人": r.get("revoked_by") or "",
                       "撤销时间": r.get("revoked_at") or "", "撤销说明": r.get("revoke_reason") or ""} for r in revoked]
             st.dataframe(pd.DataFrame(rrows), use_container_width=True, hide_index=True)
+            export_button(pd.DataFrame(rrows), "排班前登记台账_已撤销.csv", "btn_pp_revoked_export")
 
     st.divider()
     st.subheader("三、AI 排班智能体预检（内置规则引擎 · 离线运行）")
@@ -1762,6 +1910,15 @@ def _render_old_monthly_ui():
     rows_all = sch.get_month_rows(month)
     gap_map = leave.pending_gap_map(month)
     html(schedule_table_html(month, persons_all, rows_all, vs, gap_map))
+    try:
+        _pm_m = {p["id"]: p for p in persons_all}
+        _mexp = [{"日期": r["work_date"], "姓名": _pm_m.get(r["person_id"], {}).get("name") or "",
+                  "类别": _pm_m.get(r["person_id"], {}).get("category") or "",
+                  "组别": r.get("group_name") or _pm_m.get(r["person_id"], {}).get("group_name") or "",
+                  "班次": r["shift"]} for r in sorted(rows_all, key=lambda x: (x["work_date"], x["person_id"]))]
+        export_button(pd.DataFrame(_mexp), "月度排班表_%s.csv" % month, "btn_month_export")
+    except Exception:
+        pass
     html('<div class="small-note">医生显示 手术日/门诊日/教学/病房白班·一线/病房白班·二线/病房夜班·一线/病房夜班·二线/急诊夜班·一线/急诊夜班·二线/休；护士显示 A/P/N/休（吴雅芳机动，少量 N）；医助显示 跟台/跟诊/休。'
          '若人员当日在其他护理组替班，单元格下方标注实际工作护理组。表格可横向滚动，左侧人员列固定。</div>')
 
@@ -2518,6 +2675,10 @@ def render_two_layer_section():
         grid_df = pd.DataFrame(grid_data, index=[p["name"] for p in p_order], columns=col_labels)
         style_df = pd.DataFrame(grid_styles, index=grid_df.index, columns=grid_df.columns)
         try:
+            export_button(grid_df.reset_index().rename(columns={"index": "人员"}), "月度排班表_%s.csv" % month, "btn_tl_grid_export")
+        except Exception:
+            pass
+        try:
             styled_grid = grid_df.style.apply(lambda _: style_df, axis=None)
             ev = st.dataframe(styled_grid, key="tl_cell_grid", on_select="rerun", selection_mode="single-cell",
                               use_container_width=True, height=440)
@@ -2915,6 +3076,15 @@ def render_biweek_section():
             if (g.get("scope") or "月度") == "双周" and g.get("period_key") == period_key:
                 bw_gap_map[(g["person_id"], g["gap_date"])] = g
         html(bw_table_html(period_key, persons_all, rows, bw_gap_map))
+        try:
+            _pm_b = {p["id"]: p for p in persons_all}
+            _bexp = [{"日期": r["work_date"], "姓名": _pm_b.get(r["person_id"], {}).get("name") or "",
+                      "类别": _pm_b.get(r["person_id"], {}).get("category") or "",
+                      "组别": r.get("group_name") or _pm_b.get(r["person_id"], {}).get("group_name") or "",
+                      "班次": r["shift"], "待确认": "是" if int(r.get("tentative") or 0) == 1 else "否"} for r in sorted(rows, key=lambda x: (x["work_date"], x["person_id"]))]
+            export_button(pd.DataFrame(_bexp), "双周排班表_%s_%s.csv" % (info["start_date"], info["end_date"]), "btn_bw_export")
+        except Exception:
+            pass
 
     # ---- 个人确认 / 分管提交 / 申请改班 / 改班申请审核（v0.42） ----
     if meta is not None:
@@ -3167,6 +3337,12 @@ def render_biweek_section():
         if not _mods:
             st.caption("本周期暂无人工修改记录。")
         else:
+            _modexp = pd.DataFrame([{"时间": _l.get("ts") or "", "操作人": _l.get("operator") or "",
+                                     "人员/对象": ((_l.get("target") or "").replace(_plog, "").strip(" ·") or "—"),
+                                     "操作": _l.get("action") or "", "原班次": _l.get("old_value") or "",
+                                     "新班次": _l.get("new_value") or "", "是否强制": "是" if int(_l.get("forced") or 0) == 1 else "否",
+                                     "理由": _l.get("reason") or "", "校验明细": _l.get("detail") or ""} for _l in _mods])
+            export_button(_modexp, "双周人工修改留痕_%s.csv" % info["start_date"], "btn_bw_audit_export")
             for _l in _mods[:50]:
                 _forced = int(_l.get("forced") or 0) == 1
                 _who = (_l.get("target") or "").replace(_plog, "").strip(" ·")
@@ -3221,6 +3397,7 @@ def page_leave():
             "育儿假余额": g["remaining"], "学习假余额": h["remaining"],
         })
     st.dataframe(pd.DataFrame(qrows), use_container_width=True, hide_index=True)
+    export_button(pd.DataFrame(qrows), "请休假额度台账_%s.csv" % db.current_month(), "btn_leave_quota_export")
     st.caption("婚假/育儿假额度参数可在「智能排班 · 月度排班 · 规则配置」调整；额度人工修正由审核人办理并留痕。")
     if is_approver():
         with st.expander("额度人工调整（必填理由，全程留痕）", expanded=False):
@@ -3385,6 +3562,7 @@ def page_leave():
                     "理由": g.get("fill_reason") or "", "操作人": g.get("operator") or "", "补齐时间": g.get("filled_time") or "",
                 })
             st.dataframe(pd.DataFrame(drows), use_container_width=True, hide_index=True)
+            export_button(pd.DataFrame(drows), "已补齐替班记录.csv", "btn_leave_done_export")
 
 
 # ===========================================================================
@@ -3604,6 +3782,14 @@ def page_attendance():
                         set_flash("error", res["msg"])
                     st.rerun()
 
+    if excs:
+        _exc_exp = pd.DataFrame([{"编号": e.get("id"), "姓名": e.get("person_name") or "", "日期": e.get("work_date") or "",
+                                  "异常类型": e.get("exc_type") or "", "状态": e.get("status") or "",
+                                  "原扣分": int(e.get("penalty") or 0), "当前扣分": int(e.get("effective_penalty") or 0),
+                                  "说明": e.get("detail") or "", "处理人": e.get("handler") or "",
+                                  "处理时间": e.get("handled_at") or "", "处理意见": e.get("opinion") or ""} for e in excs])
+        export_button(_exc_exp, "考勤异常台账_%s.csv" % cm, "btn_att_exc_export")
+
     # ---------------- 三、本月考勤判定表（按日） ----------------
     st.divider()
     st.subheader("三、本月考勤判定表（按日）")
@@ -3665,6 +3851,14 @@ def page_attendance():
     else:
         html('<div class="info-box">暂无符合条件的考勤判定记录。</div>')
     html('<div class="small-note">灰色记录为「非排班不计」或「无需打卡」，不计入异常与扣分。当前显示 %d 条（%s）。</div>' % (len(recs), esc(filt)))
+    if recs:
+        _daily_exp = pd.DataFrame([{"日期": r.get("work_date") or "", "姓名": r.get("person_name") or "",
+                                    "类别": r.get("category") or "", "排班班次": r.get("shift") or "",
+                                    "应上时段": ((r.get("shift_start") or "") + "–" + (r.get("shift_end") or "")) if (r.get("shift_start") or r.get("shift_end")) else "",
+                                    "上班打卡": r.get("clock_in") or "", "下班打卡": r.get("clock_out") or "",
+                                    "判定结果": r.get("status") or "", "迟到(分)": int(r.get("late_minutes") or 0),
+                                    "早退(分)": int(r.get("early_minutes") or 0), "说明": r.get("note") or ""} for r in recs])
+        export_button(_daily_exp, "考勤判定表_%s.csv" % cm, "btn_att_daily_export")
 
     # ---------------- 四、本月考勤自动统计 ----------------
     st.divider()
@@ -3683,6 +3877,7 @@ def page_attendance():
                          "调休换算(天)": "%.1f" % float(s["comp_days"]), "本月异常数": "%d" % int(s["exc_count"]),
                          "异常扣分": "%d" % int(s["penalty_points"])})
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+    export_button(pd.DataFrame(rows), "考勤统计明细_%s.csv" % cm, "btn_att_stats_export")
 
     if is_approver():
         st.markdown("**调休额度人工调整（必填理由，留痕）**")
@@ -3792,6 +3987,7 @@ def page_performance():
                            "归属医生（病房白班·一线）": c["doctor_name"], "备注": c["note"],
                            "登记人": c["operator"], "登记时间": c["created_at"]} for c in _cons_list]
             st.dataframe(pd.DataFrame(_cons_rows), use_container_width=True, hide_index=True)
+            export_button(pd.DataFrame(_cons_rows), "普通会诊登记台账.csv", "btn_consult_export")
         else:
             st.caption("暂无普通会诊登记。")
 
@@ -4025,35 +4221,46 @@ def page_training():
                     esc(op_p["name"]), esc(ov.get("reason") or ""), esc(ov.get("operator") or ""), esc(_num_s(reg)),
                     "未达标" if reg < training.ANNUAL_REQUIRED_CREDITS else "已达标（常规学分）"))
 
-    # 一、全员逐年台账矩阵
+    # 一、全员逐年台账矩阵（可折叠）
     st.subheader("一、全员继续教育学分台账（逐年 · 达标线 25 分）")
     mat = training.ledger_matrix(years)
-    hrows = []
-    for row in mat:
-        p = row["person"]
-        cur = row["years"].get(yr) or {}
-        cur_ok = bool(cur.get("met"))
-        cls = "" if cur_ok else ' class="row-danger"'
-        cells = []
-        for y in years:
-            stt = row["years"].get(y) or {}
-            reg = float(stt.get("regular") or 0)
-            if stt.get("exempt"):
-                if y == yr:
-                    cells.append('指令性任务满 3 个月，当年学分已达标（视同 25 分） ' + badge("✓ 达标（视同）", "green"))
+    with st.expander("点击展开 / 收起：全员继续教育学分台账（逐年 · 达标线 25 分）", expanded=False):
+        hrows = []
+        _mat_export = []
+        for row in mat:
+            p = row["person"]
+            cur = row["years"].get(yr) or {}
+            cur_ok = bool(cur.get("met"))
+            cls = "" if cur_ok else ' class="row-danger"'
+            cells = []
+            _exrow = {"姓名": p["name"], "类别": p["category"],
+                      "职称/层级": (p.get("title") or "") + (("·" + p["nurse_level"]) if p.get("nurse_level") else "")}
+            for y in years:
+                stt = row["years"].get(y) or {}
+                reg = float(stt.get("regular") or 0)
+                if stt.get("exempt"):
+                    if y == yr:
+                        cells.append('指令性任务满 3 个月，当年学分已达标（视同 25 分） ' + badge("✓ 达标（视同）", "green"))
+                        _exrow["%d 年" % y] = "达标（视同 25 分）"
+                    else:
+                        cells.append("%s 分 %s" % (_num_s(stt.get("total_display") or 0), badge("✓ 达标（视同）", "green")))
+                        _exrow["%d 年" % y] = "%s 分（视同达标）" % _num_s(stt.get("total_display") or 0)
+                elif stt.get("met"):
+                    cells.append("%s 分 %s" % (_num_s(reg), badge("✓ 达标", "green")))
+                    _exrow["%d 年" % y] = "%s 分（达标）" % _num_s(reg)
                 else:
-                    cells.append("%s 分 %s" % (_num_s(stt.get("total_display") or 0), badge("✓ 达标（视同）", "green")))
-            elif stt.get("met"):
-                cells.append("%s 分 %s" % (_num_s(reg), badge("✓ 达标", "green")))
-            else:
-                gap = float(stt.get("gap") or 0)
-                extra = "（人工停用）" if (y == yr and stt.get("override")) else ""
-                cells.append('<span style="color:#ffb3c4;font-weight:700;">%s 分 · ✗ 差 %.1f 分（标红）%s</span>' % (_num_s(reg), gap, extra))
-        hrows.append('<tr%s><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
-            cls, esc(p["name"]), esc(p["category"]), esc((p.get("title") or "") + (("·" + p["nurse_level"]) if p.get("nurse_level") else "")),
-            cells[0], cells[1], cells[2], badge("已达标", "green") if cur_ok else badge("未达标", "red")))
-    html('<div style="overflow-x:auto;"><table class="simple"><tr><th>姓名</th><th>类别</th><th>职称/层级</th><th>%d 年</th><th>%d 年</th><th>%d 年（当年）</th><th>状态</th></tr>%s</table></div>' % (
-        years[0], years[1], yr, "".join(hrows)))
+                    gap = float(stt.get("gap") or 0)
+                    extra = "（人工停用）" if (y == yr and stt.get("override")) else ""
+                    cells.append('<span style="color:#ffb3c4;font-weight:700;">%s 分 · ✗ 差 %.1f 分（标红）%s</span>' % (_num_s(reg), gap, extra))
+                    _exrow["%d 年" % y] = "%s 分（差 %.1f 分）%s" % (_num_s(reg), gap, extra)
+            _exrow["状态"] = "已达标" if cur_ok else "未达标"
+            _mat_export.append(_exrow)
+            hrows.append('<tr%s><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                cls, esc(p["name"]), esc(p["category"]), esc((p.get("title") or "") + (("·" + p["nurse_level"]) if p.get("nurse_level") else "")),
+                cells[0], cells[1], cells[2], badge("已达标", "green") if cur_ok else badge("未达标", "red")))
+        html('<div style="overflow-x:auto;"><table class="simple"><tr><th>姓名</th><th>类别</th><th>职称/层级</th><th>%d 年</th><th>%d 年</th><th>%d 年（当年）</th><th>状态</th></tr>%s</table></div>' % (
+            years[0], years[1], yr, "".join(hrows)))
+        export_button(pd.DataFrame(_mat_export), "全员继续教育学分台账_%d.csv" % yr, "btn_tr_matrix_export")
 
     # 二、明细台账
     st.divider()
@@ -4078,6 +4285,7 @@ def page_training():
                   "类别": c.get("credit_type") or "", "学分": "%.1f" % float(c.get("points") or 0),
                   "依据说明": c.get("note") or "", "记录人": c.get("operator") or "", "记录时间": c.get("created_at") or ""} for c in credits]
         st.dataframe(pd.DataFrame(crows), use_container_width=True, hide_index=True)
+        export_button(pd.DataFrame(crows), "继教学分明细台账_%s_%s.csv" % (sel_year, sel_name), "btn_tr_ledger_export")
     else:
         st.caption("该年度暂无学分记录。")
 
@@ -4506,6 +4714,15 @@ def page_support():
     # ---------------- 一、在援人员与期满管理 ----------------
     st.subheader("一、在援人员与期满管理")
     assigns = support.list_assignments(include_archived=True)
+    if assigns:
+        export_button(pd.DataFrame([{"人员": a.get("person_name") or "", "支援任务": a.get("mission_name") or a.get("title") or "",
+                                     "受援单位": a.get("location") or "", "开始日期": a.get("start_date") or "",
+                                     "结束日期": a.get("end_date") or "", "时长(月)": a.get("duration_months") or "",
+                                     "状态": a.get("status") or "", "基层工作津贴(元/天)": a.get("daily_allowance") or "",
+                                     "交通生活补助(元/天)": a.get("transport_allowance") or "",
+                                     "期满考核": a.get("evaluation") or "", "考核意见": a.get("evaluation_comment") or "",
+                                     "考核时间": a.get("evaluated_at") or ""} for a in assigns]),
+                     "支援人员台账.csv", "btn_sup_assign_export")
     active = [a for a in assigns if a["status"] == "执行中"]
     returned = [a for a in assigns if a["status"] == "已返岗"]
     archived = [a for a in assigns if a["status"] == "已归档"]
@@ -4599,6 +4816,13 @@ def page_support():
                 esc(t.get("status") or ""), float(t.get("daily_allowance") or 0), float(t.get("transport_allowance") or 0)) for t in tasks)
         html('<table class="simple"><tr><th>标题</th><th>来源</th><th>受援单位</th><th>专业要求</th><th>类别</th><th>职称要求</th>'
              '<th>期限(月)</th><th>名额</th><th>状态</th><th>基层工作津贴(元/天)</th><th>交通生活补助(元/天)</th></tr>%s</table>' % trows)
+        export_button(pd.DataFrame([{"标题": t.get("title") or "", "来源": t.get("source") or "", "受援单位": t.get("location") or "",
+                                     "专业要求": t.get("specialty") or "", "类别": t.get("category") or "",
+                                     "职称要求": t.get("min_title") or "", "期限(月)": int(t.get("duration_months") or 6),
+                                     "名额": int(t.get("headcount") or 1), "状态": t.get("status") or "",
+                                     "基层工作津贴(元/天)": float(t.get("daily_allowance") or 0),
+                                     "交通生活补助(元/天)": float(t.get("transport_allowance") or 0)} for t in tasks]),
+                     "支援任务台账.csv", "btn_sup_tasks_export")
     else:
         st.caption("暂无支援任务。")
     if is_approver():
@@ -4687,7 +4911,7 @@ def page_support():
                     if bcols[i % len(bcols)].button("提名（组织选派）：%s" % p["name"], key="btn_sup_org_nominate_%d_%d" % (tid, p["id"]), use_container_width=True):
                         res = support.create_application(tid, p["id"], support.ORG_CHANNEL, org_reason, op())
                         set_flash("success" if res.get("ok") else "error",
-                                  ("已发起组织选派：%s → %s，状态：待护士长审批" % (p["name"], t.get("title"))) if res.get("ok") else (res.get("msg") or "发起失败"))
+                                  ("已发起组织选派：%s → %s，状态：%s" % (p["name"], t.get("title"), res.get("status") or "")) if res.get("ok") else (res.get("msg") or "发起失败"))
                         st.rerun()
             else:
                 st.caption("当前条件下无符合人选；可调整筛选条件。")
@@ -4703,7 +4927,7 @@ def page_support():
             if st.button("提交报名（个人申请）", key="btn_sup_apply_%d" % tid):
                 res = support.create_application(tid, me["id"], support.PERSONAL_CHANNEL, ar, op())
                 if res.get("ok"):
-                    set_flash("success", "已提交个人申请：%s → %s，状态：待护士长审批" % (me["name"], t.get("title")))
+                    set_flash("success", "已提交个人申请：%s → %s，状态：%s" % (me["name"], t.get("title"), res.get("status") or ""))
                     clear_widget_state("sup_app_reason_%d" % tid)
                 else:
                     set_flash("error", res.get("msg") or "提交失败")
@@ -4715,6 +4939,16 @@ def page_support():
     apps = support.list_applications()
     if not apps:
         html('<div class="info-box">暂无申请记录。</div>')
+    if apps:
+        export_button(pd.DataFrame([{"编号": a.get("id"), "申请人": a.get("person_name") or "", "类别": a.get("person_category") or "",
+                                     "通道": a.get("channel") or "", "任务": a.get("task_title") or "",
+                                     "状态": a.get("status") or "", "申请说明": a.get("apply_reason") or "",
+                                     "护士长审批人": a.get("nurse_approver") or "", "护士长审批时间": a.get("nurse_at") or "",
+                                     "护士长意见": a.get("nurse_opinion") or "", "科主任审批人": a.get("director_approver") or "",
+                                     "科主任审批时间": a.get("director_at") or "", "科主任意见": a.get("director_opinion") or "",
+                                     "驳回原因": a.get("reject_reason") or "", "上报备案人": a.get("filed_by") or "",
+                                     "确认派出人": a.get("dispatched_by") or ""} for a in apps]),
+                     "派遣支援申请与审批台账.csv", "btn_sup_apps_export")
     st_map = {"待护士长审批": "yellow", "待科主任审批": "yellow", "待上报": "blue", "已上报人事处备案": "blue",
               "已派出": "green", "已驳回": "red", "资格审查退回": "red"}
     for ap in apps:
@@ -4824,11 +5058,30 @@ def page_support():
                       "状态": w["status"], "处理人": w.get("handled_by") or "", "处理时间": w.get("handled_at") or "",
                       "备注": w.get("note") or "", "预警内容": w["message"]} for w in handled_w]
             st.dataframe(pd.DataFrame(hrows), use_container_width=True, hide_index=True)
+            export_button(pd.DataFrame(hrows), "人力不足预警处理记录.csv", "btn_sup_warn_export")
 
 
 def page_promotion():
     st.title("晋升管理")
     show_flash()
+    st_map = {"预审未通过": "red", "待提交": "yellow", "待民主测评": "blue", "待科主任推荐": "blue", "待上报": "blue",
+              "已上报院人事处/医务处": "blue", "已通过（已回写）": "green", "未通过": "red", "已驳回": "red"}
+    decls = promotion.list_declarations()
+    # ---------------- 顶部流程顺序 + 概览 ----------------
+    html('<div class="info-box" style="line-height:1.9;"><b>晋升办理顺序：</b>'
+         '① 发起申报 → ② 系统预审（补齐条件 / 人工修正） → ③ 科室民主测评 → ④ 科主任推荐 → ⑤ 上报院人事处 / 医务处 → ⑥ 结果回写（回写后同步排班规则联动）<br/>'
+         '<span class="small-note">双通道：职称晋升 / 院内能级晋升；逐条记录在下方「申报记录与系统预审」中按步骤办理，展开卡片查看明细。</span></div>')
+    _cnt_total = len(decls)
+    _cnt_pre = len([x for x in decls if (x.get("status") or "") in ("预审未通过", "待提交")])
+    _cnt_mid = len([x for x in decls if (x.get("status") or "") in ("待民主测评", "待科主任推荐", "待上报", "已上报院人事处/医务处")])
+    _cnt_done = len([x for x in decls if (x.get("status") or "") in ("已通过（已回写）", "未通过", "已驳回")])
+    html('<div class="metric-grid">' + "".join([
+        metric_card("申报总数", "%d 条" % _cnt_total, "全部晋升申报记录"),
+        metric_card("预审 / 待提交", "%d 条" % _cnt_pre, "需补足条件或提交申报", tone="amber"),
+        metric_card("流程办理中", "%d 条" % _cnt_mid, "民主测评 / 推荐 / 上报 / 待回写"),
+        metric_card("已完成", "%d 条" % _cnt_done, "已回写 / 未通过 / 已驳回", tone="violet"),
+    ]) + '</div>')
+
     # ---------------- 一、发起申报 ----------------
     st.subheader("一、发起申报（双通道）")
     all_p = db.get_persons()
@@ -4837,190 +5090,230 @@ def page_promotion():
     cur_name = ss.get("auth_name") or ""
     if ss.get("promo_person") not in names:
         ss["promo_person"] = cur_name if cur_name in names else (names[0] if names else "")
-    c1, c2, c3 = st.columns([1.3, 1.3, 1.4])
-    pp_name = c1.selectbox("申报人（在岗人员）", names, key="promo_person")
-    if ss.get("promo_channel") not in promotion.CHANNELS:
-        ss.pop("promo_channel", None)
-    chan = c2.selectbox("申报通道", promotion.CHANNELS, key="promo_channel")
-    person = next((p for p in in_pool if p["name"] == pp_name), None)
-    targets = []
-    if person is not None:
-        if chan == "院内能级晋升":
-            nxt = promotion.LEVEL_NEXT.get(person.get("nurse_level") or "")
-            targets = [nxt] if nxt else []
-        else:
-            targets = promotion.title_targets_for(person)
-    if targets:
-        if ss.get("promo_target") not in targets:
-            ss.pop("promo_target", None)
-        target = c3.selectbox("申报目标", targets, key="promo_target")
-    else:
-        target = ""
-        c3.caption("当前职称/能级无可申报目标")
-        html('<div class="info-box">%s 在当前通道「%s」下无可申报目标。</div>' % (esc(pp_name), esc(chan)))
-    pnote = st.text_input("申报说明（可选）", key="promo_note", placeholder="例如：拟申报副主任护师，基层服务补足后提交")
-    if st.button("发起申报（系统预审）", type="primary", key="btn_promo_create", disabled=(person is None or not target)):
-        res = promotion.create_declaration(person["id"], chan, target, pnote, op())
-        if res.get("ok"):
-            pre = res.get("precheck") or {}
-            if pre.get("all_met"):
-                pr_txt = "全部满足，可提交"
+    with st.container(key="promo_create_box"):
+        c1, c2, c3 = st.columns([1.3, 1.3, 1.4])
+        pp_name = c1.selectbox("申报人（在岗人员）", names, key="promo_person")
+        if ss.get("promo_channel") not in promotion.CHANNELS:
+            ss.pop("promo_channel", None)
+        chan = c2.selectbox("申报通道", promotion.CHANNELS, key="promo_channel")
+        person = next((p for p in in_pool if p["name"] == pp_name), None)
+        targets = []
+        if person is not None:
+            if chan == "院内能级晋升":
+                nxt = promotion.LEVEL_NEXT.get(person.get("nurse_level") or "")
+                targets = [nxt] if nxt else []
             else:
-                pr_txt = "未满足项：" + "、".join([i["name"] for i in (pre.get("items") or []) if not i["met"]])
-            set_flash("success", "已发起申报：%s · %s → %s；系统预审结果：%s" % (person["name"], chan, target, pr_txt))
-            clear_widget_state("promo_note")
+                targets = promotion.title_targets_for(person)
+        if targets:
+            if ss.get("promo_target") not in targets:
+                ss.pop("promo_target", None)
+            target = c3.selectbox("申报目标", targets, key="promo_target")
         else:
-            set_flash("error", res.get("msg") or "发起申报失败")
-        st.rerun()
+            target = ""
+            c3.caption("当前职称/能级无可申报目标")
+            html('<div class="info-box">%s 在当前通道「%s」下无可申报目标。</div>' % (esc(pp_name), esc(chan)))
+        pnote = st.text_input("申报说明（可选）", key="promo_note", placeholder="例如：拟申报副主任护师，基层服务补足后提交")
+        if st.button("发起申报（系统预审）", type="primary", key="btn_promo_create", disabled=(person is None or not target)):
+            res = promotion.create_declaration(person["id"], chan, target, pnote, op())
+            if res.get("ok"):
+                pre = res.get("precheck") or {}
+                if pre.get("all_met"):
+                    pr_txt = "全部满足，可提交"
+                else:
+                    pr_txt = "未满足项：" + "、".join([i["name"] for i in (pre.get("items") or []) if not i["met"]])
+                set_flash("success", "已发起申报：%s · %s → %s；系统预审结果：%s" % (person["name"], chan, target, pr_txt))
+                clear_widget_state("promo_note")
+            else:
+                set_flash("error", res.get("msg") or "发起申报失败")
+            st.rerun()
 
     # ---------------- 二、申报记录与系统预审 ----------------
     st.divider()
     st.subheader("二、申报记录与系统预审")
-    st_map = {"预审未通过": "red", "待提交": "yellow", "待民主测评": "blue", "待科主任推荐": "blue", "待上报": "blue",
-              "已上报院人事处/医务处": "blue", "已通过（已回写）": "green", "未通过": "red", "已驳回": "red"}
-    decls = promotion.list_declarations()
     if not decls:
         html('<div class="info-box">暂无晋升申报记录。</div>')
-    for d in decls:
-        did = d["id"]
-        is_level = d.get("channel") == "院内能级晋升"
-        pre = d.get("precheck") or promotion.precheck_declaration(did) or {"items": [], "all_met": False, "progress": 0}
-        items = pre.get("items") or []
-        stt = d.get("status") or ""
-        frm_lbl = (d.get("from_level") if is_level else d.get("from_title")) or ""
-        to_lbl = (d.get("to_level") if is_level else d.get("to_title")) or ""
-        pct = pre.get("progress") or 0
-        met_n = pre.get("met_count") if pre.get("met_count") is not None else len([i for i in items if i["met"]])
-        html('<div class="supp-card" style="border-left-color: var(--primary);"><div class="supp-title">#%d %s · %s · %s → %s　%s '
-             '<span class="small-note">当前：%s（%s）</span></div>'
-             '<div>预审进度：%d%%（%d/%d 项满足）</div><div class="progress-track"><div class="progress-fill%s" style="width:%d%%;"></div></div>%s</div>' % (
-                 did, esc(d.get("person_name") or ""), esc(d.get("channel") or ""), esc(frm_lbl), esc(to_lbl),
-                 badge(stt, st_map.get(stt, "blue")), esc(d.get("current_title") or ""), esc(d.get("current_level") or ""),
-                 pct, met_n, len(items), " ok" if pre.get("all_met") else "", pct,
-                 ('<div>申报说明：%s</div>' % esc(d.get("note") or "")) if d.get("note") else ""))
-        for it in items:
-            left = badge("✓ 满足", "green") if it.get("met") else badge("✗ 未满足", "red")
-            extras = ""
-            if it.get("overridden"):
-                extras += " " + badge("人工修正", "yellow") + "（%s）" % esc(it.get("override_note") or "")
-            if it.get("veto") and not it.get("met"):
-                extras += " " + badge("一票否决", "red")
-            sug = ('<div class="pr-sug">补救建议：%s</div>' % esc(it.get("suggestion") or "")) if (not it.get("met") and it.get("suggestion")) else ""
-            html('<div class="precheck-row"><div class="pr-head">%s　%s%s</div><div>%s</div><div class="small-note">%s</div>%s</div>' % (
-                left, esc(it.get("name") or it.get("key") or ""), extras, esc(it.get("text") or ""), esc(it.get("detail") or ""), sug))
-        if is_approver() and stt not in promotion.TERMINAL_STATUSES:
-            ov_items = [it for it in items if not it.get("veto") and not it.get("hard")]
-            if ov_items:
-                labels = ["%s｜%s" % (it["key"], it["name"]) for it in ov_items]
-                ok_key = "promo_ov_item_%d" % did
-                if ss.get(ok_key) not in labels:
-                    ss.pop(ok_key, None)
-                mk = "promo_ov_met_%d" % did
-                if ss.get(mk) not in ("满足", "未满足"):
-                    ss.pop(mk, None)
-                o1, o2, o3, o4 = st.columns([1.8, 0.9, 1.8, 1.1])
-                sel_ov = o1.selectbox("选择需人工修正的核对项", labels, key=ok_key)
-                sel_met = o2.selectbox("修正为", ["满足", "未满足"], key=mk)
-                ov_note = o3.text_input("人工修正说明（必填）", key="promo_ov_note_%d" % did)
-                o4.write("")
-                o4.write("")
-                if o4.button("保存人工修正并留痕", key="btn_promo_override_%d" % did, use_container_width=True):
-                    item_key = sel_ov.split("｜")[0]
-                    res = promotion.override_precheck(did, item_key, sel_met == "满足", ov_note, op())
-                    if res.get("ok"):
-                        set_flash("success", "已人工修正预审项并留痕；当前状态：%s" % res.get("status"))
-                        clear_widget_state("promo_ov_note_%d" % did)
-                    else:
-                        set_flash("error", res.get("msg") or "人工修正失败")
-                    st.rerun()
-                st.caption("当年学分不足与违规记录影响期为刚性条件，不可人工修正。")
-        # 流程操作
-        if stt in ("预审未通过", "待提交"):
-            if pre.get("all_met"):
-                if st.button("提交申报（进入科室民主测评）", type="primary", key="btn_promo_submit_%d" % did):
-                    res = promotion.submit_declaration(did, op())
-                    set_flash("success" if res.get("ok") else "error", "已提交申报，状态：待民主测评" if res.get("ok") else (res.get("msg") or "提交失败"))
-                    st.rerun()
-            else:
-                unmet = [i["name"] for i in items if not i["met"]]
-                html('<div class="info-box">预审未通过：%s。请按补救建议补足后再提交申报。</div>' % esc("、".join(unmet)))
-        elif stt == "待民主测评":
-            if is_approver():
-                evs = promotion.get_evaluators(did)
-                scores = {}
-                if evs:
-                    ecols = st.columns(3)
-                    for idx, ep in enumerate(evs):
-                        nm = ep["name"] if isinstance(ep, dict) else str(ep)
-                        scores[nm] = ecols[idx % 3].number_input(nm, min_value=0, max_value=100, value=90, step=1, key="promo_eval_%d_%d" % (did, idx))
-                if st.button("提交民主测评", type="primary", key="btn_promo_eval_%d" % did):
-                    res = promotion.submit_evaluation(did, scores, op())
-                    if res.get("ok") and res.get("passed"):
-                        set_flash("success", "科室民主测评通过：平均分 %.2f（参评 %s/%s）；状态：待科主任推荐。" % (res.get("avg") or 0, res.get("votes"), res.get("total")))
-                    elif res.get("ok"):
-                        set_flash("error", "科室民主测评未通过：平均分 %.2f（需≥80，参评 %s/%s），可重新组织测评。" % (res.get("avg") or 0, res.get("votes"), res.get("total")))
-                    else:
-                        set_flash("error", res.get("msg") or "提交失败")
-                    st.rerun()
-            else:
-                html('<div class="info-box">科室民主测评由科室统一组织（审核人录入）。</div>')
-        elif stt == "待科主任推荐":
-            if op() == "科主任":
-                rec_op = st.text_area("科室推荐意见（必填）", key="promo_rec_opinion_%d" % did, height=70)
-                if st.button("签署科室推荐意见", type="primary", key="btn_promo_recommend_%d" % did):
-                    res = promotion.sign_recommendation(did, rec_op, op())
-                    if res.get("ok"):
-                        set_flash("success", "已签署科室推荐意见，状态：待上报")
-                        clear_widget_state("promo_rec_opinion_%d" % did)
-                    else:
-                        set_flash("error", res.get("msg") or "签署失败")
-                    st.rerun()
-            else:
-                st.caption("待科主任（陈志远）签署科室推荐意见。")
-        elif stt == "待上报":
-            if is_approver():
-                if st.button("上报院人事处/医务处", type="primary", key="btn_promo_report_%d" % did):
-                    res = promotion.report_to_hr(did, op())
-                    set_flash("success" if res.get("ok") else "error", "已上报院人事处/医务处（科室环节不含公示；院内统一公示由人事处组织）。" if res.get("ok") else (res.get("msg") or "上报失败"))
-                    st.rerun()
-            else:
-                st.caption("待审核人上报院人事处/医务处。")
-        elif stt == "已上报院人事处/医务处":
-            if is_approver():
-                rk = "promo_result_%d" % did
-                if ss.get(rk) not in ("通过", "不通过"):
-                    ss.pop(rk, None)
-                f1, f2, f3 = st.columns([1.0, 2.2, 1.2])
-                rsel = f1.selectbox("院人事处/医务处结果", ["通过", "不通过"], key=rk)
-                rnote = f2.text_input("结果说明", key="promo_result_note_%d" % did)
-                f3.write("")
-                f3.write("")
-                if f3.button("录入结果并回写", type="primary", key="btn_promo_finalize_%d" % did, use_container_width=True):
-                    res = promotion.finalize_promotion(did, rsel == "通过", rnote, op())
-                    if res.get("ok"):
-                        eff = res.get("effects") or []
-                        if rsel == "通过":
-                            set_flash("success", "晋升结果已回写：%s %s → %s；排班规则联动生效：%s" % (
-                                d.get("person_name"), frm_lbl, to_lbl, "；".join(eff) or "无"))
-                        else:
-                            set_flash("success", "晋升结果已回写：%s 未通过（维持 %s）" % (d.get("person_name"), frm_lbl))
-                    else:
-                        set_flash("error", res.get("msg") or "回写失败")
-                    st.rerun()
-            else:
-                st.caption("待院人事处/医务处结果回写。")
-        elif stt == "已通过（已回写）":
-            eff = promotion.scheduling_effects(db.get_person(d["person_id"]) or {})
-            html('<div class="ok-box">晋升通过并已回写：%s · %s → %s；排班规则联动生效：%s%s</div>' % (
-                esc(d.get("person_name") or ""), esc(frm_lbl), esc(to_lbl), esc("；".join(eff) or "无"),
-                ("；科室推荐意见：%s" % esc(d.get("recommendation") or "")) if d.get("recommendation") else ""))
-        elif stt in ("未通过", "已驳回"):
-            html('<div class="err-box">%s：%s%s</div>' % (
-                esc(stt), esc(d.get("result_note") or d.get("note") or "—"),
-                ("（回写人：%s，%s）" % (esc(d.get("result_by") or ""), esc(d.get("result_at") or ""))) if d.get("result_by") else ""))
-        st.divider()
+    else:
+        # 申报记录总览台账（先看全貌，再逐条办理）
+        _sum_rows = []
+        _pre_cache = {}
+        for x in decls:
+            _xid = x["id"]
+            _is_lv = x.get("channel") == "院内能级晋升"
+            _pre = x.get("precheck") or promotion.precheck_declaration(_xid) or {"items": [], "all_met": False, "progress": 0}
+            _pre_cache[_xid] = _pre
+            _fl = (x.get("from_level") if _is_lv else x.get("from_title")) or ""
+            _tl = (x.get("to_level") if _is_lv else x.get("to_title")) or ""
+            _items = _pre.get("items") or []
+            _met_n = _pre.get("met_count") if _pre.get("met_count") is not None else len([i for i in _items if i["met"]])
+            _sum_rows.append({
+                "编号": "#%d" % _xid, "申报人": x.get("person_name") or "", "通道": x.get("channel") or "",
+                "当前": "%s → %s" % (_fl, _tl), "当前状态": x.get("status") or "",
+                "预审进度": "%d%%（%d/%d）" % (int(_pre.get("progress") or 0), int(_met_n), len(_items)),
+                "申报说明": x.get("note") or "", "创建时间": x.get("created_at") or "",
+            })
+        st.dataframe(pd.DataFrame(_sum_rows), use_container_width=True, hide_index=True)
+        export_button(pd.DataFrame(_sum_rows), "晋升申报记录总览.csv", "btn_promo_decl_export")
+        st.caption("按编号顺序办理：展开对应记录 → 查看预审明细 → 按「当前环节办理」操作；审核人可在预审明细下方做人工修正。")
 
+        for _idx, d in enumerate(decls):
+            did = d["id"]
+            is_level = d.get("channel") == "院内能级晋升"
+            pre = _pre_cache.get(did) or d.get("precheck") or promotion.precheck_declaration(did) or {"items": [], "all_met": False, "progress": 0}
+            items = pre.get("items") or []
+            stt = d.get("status") or ""
+            frm_lbl = (d.get("from_level") if is_level else d.get("from_title")) or ""
+            to_lbl = (d.get("to_level") if is_level else d.get("to_title")) or ""
+            pct = pre.get("progress") or 0
+            met_n = pre.get("met_count") if pre.get("met_count") is not None else len([i for i in items if i["met"]])
+            _is_open = (stt not in promotion.TERMINAL_STATUSES) and (_idx == 0 or (_idx > 0 and (decls[_idx - 1].get("status") or "") in promotion.TERMINAL_STATUSES))
+            _exp_title = "#%d %s · %s · %s → %s ｜ %s ｜ 预审 %d%%（%d/%d）" % (
+                did, d.get("person_name") or "", d.get("channel") or "", frm_lbl, to_lbl, stt, int(pct), int(met_n), len(items))
+            with st.expander(_exp_title, expanded=_is_open):
+                # 0) 申报记录抬头（姓名 · 通道 · 目标 · 当前状态）
+                html('<div style="font-size:15px;font-weight:700;margin:2px 0 6px 0;">#%d %s · %s · %s → %s　%s '
+                     '<span class="small-note">当前：%s（%s）</span></div>' % (
+                         did, esc(d.get("person_name") or ""), esc(d.get("channel") or ""), esc(frm_lbl), esc(to_lbl),
+                         badge(stt, st_map.get(stt, "blue")), esc(d.get("current_title") or ""), esc(d.get("current_level") or "")))
+                # 1) 摘要与进度
+                html('<div class="supp-card" style="border-left-color: var(--primary); margin-bottom:8px;"><div class="supp-title">当前环节：%s '
+                     '<span class="small-note">当前：%s（%s）</span></div>'
+                     '<div>预审进度：%d%%（%d/%d 项满足）</div><div class="progress-track"><div class="progress-fill%s" style="width:%d%%;"></div></div>%s</div>' % (
+                         badge(stt, st_map.get(stt, "blue")), esc(d.get("current_title") or ""), esc(d.get("current_level") or ""),
+                         int(pct), int(met_n), len(items), " ok" if pre.get("all_met") else "", int(pct),
+                         ('<div>申报说明：%s</div>' % esc(d.get("note") or "")) if d.get("note") else ""))
+                # 2) 预审明细（紧凑表格）
+                html('<div style="margin:4px 0 8px 0;"><b>预审明细（%d 项）</b></div>' % len(items))
+                _prows = []
+                _p_export = []
+                for it in items:
+                    left = badge("✓ 满足", "green") if it.get("met") else badge("✗ 未满足", "red")
+                    extras = ""
+                    if it.get("overridden"):
+                        extras += " " + badge("人工修正", "yellow") + "（%s）" % esc(it.get("override_note") or "")
+                    if it.get("veto") and not it.get("met"):
+                        extras += " " + badge("一票否决", "red")
+                    sug = ('<div class="pr-sug">补救建议：%s</div>' % esc(it.get("suggestion") or "")) if (not it.get("met") and it.get("suggestion")) else "—"
+                    _prows.append('<tr><td><b>%s</b></td><td>%s%s</td><td>%s<div class="small-note">%s</div></td><td>%s</td></tr>' % (
+                        esc(it.get("name") or it.get("key") or ""), left, extras, esc(it.get("text") or ""), esc(it.get("detail") or ""), sug))
+                    _p_export.append({"核对项": it.get("name") or it.get("key") or "", "结果": "满足" if it.get("met") else "未满足",
+                                      "人工修正": "是" if it.get("overridden") else "否", "说明": it.get("text") or "",
+                                      "依据": it.get("detail") or "", "补救建议": it.get("suggestion") or ""})
+                html('<div style="overflow-x:auto;"><table class="simple"><tr><th style="width:16%%;">核对项</th><th style="width:15%%;">结果</th><th>说明 / 依据</th><th style="width:26%%;">补救建议</th></tr>%s</table></div>' % "".join(_prows))
+                export_button(pd.DataFrame(_p_export), "晋升预审明细_%s_%s.csv" % (d.get("person_name") or did, did), "btn_promo_precheck_export_%d" % did)
 
+                # 3) 人工修正（审核人）
+                if is_approver() and stt not in promotion.TERMINAL_STATUSES:
+                    ov_items = [it for it in items if not it.get("veto") and not it.get("hard")]
+                    if ov_items:
+                        html('<div style="margin:8px 0 4px 0;"><b>人工修正预审项</b> <span class="small-note">（仅可修正非刚性项，必填理由并留痕）</span></div>')
+                        labels = ["%s｜%s" % (it["key"], it["name"]) for it in ov_items]
+                        ok_key = "promo_ov_item_%d" % did
+                        if ss.get(ok_key) not in labels:
+                            ss.pop(ok_key, None)
+                        mk = "promo_ov_met_%d" % did
+                        if ss.get(mk) not in ("满足", "未满足"):
+                            ss.pop(mk, None)
+                        o1, o2, o3, o4 = st.columns([1.8, 0.9, 1.8, 1.1])
+                        sel_ov = o1.selectbox("选择需人工修正的核对项", labels, key=ok_key)
+                        sel_met = o2.selectbox("修正为", ["满足", "未满足"], key=mk)
+                        ov_note = o3.text_input("人工修正说明（必填）", key="promo_ov_note_%d" % did)
+                        o4.write(""); o4.write("")
+                        if o4.button("保存人工修正并留痕", key="btn_promo_override_%d" % did, use_container_width=True):
+                            item_key = sel_ov.split("｜")[0]
+                            res = promotion.override_precheck(did, item_key, sel_met == "满足", ov_note, op())
+                            if res.get("ok"):
+                                set_flash("success", "已人工修正预审项并留痕；当前状态：%s" % res.get("status"))
+                                clear_widget_state("promo_ov_note_%d" % did)
+                            else:
+                                set_flash("error", res.get("msg") or "人工修正失败")
+                            st.rerun()
+                        st.caption("当年学分不足与违规记录影响期为刚性条件，不可人工修正。")
+
+                # 4) 当前环节办理
+                html('<div style="margin:10px 0 2px 0;"><b>当前环节办理</b></div>')
+                if stt in ("预审未通过", "待提交"):
+                    if pre.get("all_met"):
+                        if st.button("提交申报（进入科室民主测评）", type="primary", key="btn_promo_submit_%d" % did):
+                            res = promotion.submit_declaration(did, op())
+                            set_flash("success" if res.get("ok") else "error", "已提交申报，状态：待民主测评" if res.get("ok") else (res.get("msg") or "提交失败"))
+                            st.rerun()
+                    else:
+                        unmet = [i["name"] for i in items if not i["met"]]
+                        html('<div class="info-box">预审未通过：%s。请按补救建议补足后再提交申报。</div>' % esc("、".join(unmet)))
+                elif stt == "待民主测评":
+                    if is_approver():
+                        evs = promotion.get_evaluators(did)
+                        scores = {}
+                        if evs:
+                            ecols = st.columns(3)
+                            for idx, ep in enumerate(evs):
+                                nm = ep["name"] if isinstance(ep, dict) else str(ep)
+                                scores[nm] = ecols[idx % 3].number_input(nm, min_value=0, max_value=100, value=90, step=1, key="promo_eval_%d_%d" % (did, idx))
+                        if st.button("提交民主测评", type="primary", key="btn_promo_eval_%d" % did):
+                            res = promotion.submit_evaluation(did, scores, op())
+                            if res.get("ok") and res.get("passed"):
+                                set_flash("success", "科室民主测评通过：平均分 %.2f（参评 %s/%s）；状态：待科主任推荐。" % (res.get("avg") or 0, res.get("votes"), res.get("total")))
+                            elif res.get("ok"):
+                                set_flash("error", "科室民主测评未通过：平均分 %.2f（需≥80，参评 %s/%s），可重新组织测评。" % (res.get("avg") or 0, res.get("votes"), res.get("total")))
+                            else:
+                                set_flash("error", res.get("msg") or "提交失败")
+                            st.rerun()
+                    else:
+                        html('<div class="info-box">科室民主测评由科室统一组织（审核人录入）。</div>')
+                elif stt == "待科主任推荐":
+                    if op() == "科主任":
+                        rec_op = st.text_area("科室推荐意见（必填）", key="promo_rec_opinion_%d" % did, height=70)
+                        if st.button("签署科室推荐意见", type="primary", key="btn_promo_recommend_%d" % did):
+                            res = promotion.sign_recommendation(did, rec_op, op())
+                            if res.get("ok"):
+                                set_flash("success", "已签署科室推荐意见，状态：待上报")
+                                clear_widget_state("promo_rec_opinion_%d" % did)
+                            else:
+                                set_flash("error", res.get("msg") or "签署失败")
+                            st.rerun()
+                    else:
+                        st.caption("待科主任（陈志远）签署科室推荐意见。")
+                elif stt == "待上报":
+                    if is_approver():
+                        if st.button("上报院人事处/医务处", type="primary", key="btn_promo_report_%d" % did):
+                            res = promotion.report_to_hr(did, op())
+                            set_flash("success" if res.get("ok") else "error", "已上报院人事处/医务处（科室环节不含公示；院内统一公示由人事处组织）。" if res.get("ok") else (res.get("msg") or "上报失败"))
+                            st.rerun()
+                    else:
+                        st.caption("待审核人上报院人事处/医务处。")
+                elif stt == "已上报院人事处/医务处":
+                    if is_approver():
+                        rk = "promo_result_%d" % did
+                        if ss.get(rk) not in ("通过", "不通过"):
+                            ss.pop(rk, None)
+                        f1, f2, f3 = st.columns([1.0, 2.2, 1.2])
+                        rsel = f1.selectbox("院人事处/医务处结果", ["通过", "不通过"], key=rk)
+                        rnote = f2.text_input("结果说明", key="promo_result_note_%d" % did)
+                        f3.write(""); f3.write("")
+                        if f3.button("录入结果并回写", type="primary", key="btn_promo_finalize_%d" % did, use_container_width=True):
+                            res = promotion.finalize_promotion(did, rsel == "通过", rnote, op())
+                            if res.get("ok"):
+                                eff = res.get("effects") or []
+                                if rsel == "通过":
+                                    set_flash("success", "晋升结果已回写：%s %s → %s；排班规则联动生效：%s" % (
+                                        d.get("person_name"), frm_lbl, to_lbl, "；".join(eff) or "无"))
+                                else:
+                                    set_flash("success", "晋升结果已回写：%s 未通过（维持 %s）" % (d.get("person_name"), frm_lbl))
+                            else:
+                                set_flash("error", res.get("msg") or "回写失败")
+                            st.rerun()
+                    else:
+                        st.caption("待院人事处/医务处结果回写。")
+                elif stt == "已通过（已回写）":
+                    eff = promotion.scheduling_effects(db.get_person(d["person_id"]) or {})
+                    html('<div class="ok-box">晋升通过并已回写：%s · %s → %s；排班规则联动生效：%s%s</div>' % (
+                        esc(d.get("person_name") or ""), esc(frm_lbl), esc(to_lbl), esc("；".join(eff) or "无"),
+                        ("；科室推荐意见：%s" % esc(d.get("recommendation") or "")) if d.get("recommendation") else ""))
+                elif stt in ("未通过", "已驳回"):
+                    html('<div class="err-box">%s：%s%s</div>' % (
+                        esc(stt), esc(d.get("result_note") or d.get("note") or "—"),
+                        ("（回写人：%s，%s）" % (esc(d.get("result_by") or ""), esc(d.get("result_at") or ""))) if d.get("result_by") else ""))
+    st.divider()
 
 
 def page_logs():
@@ -5047,6 +5340,7 @@ def page_logs():
                 "是否强制": "是" if l["forced"] else "否", "理由": l["reason"] or "", "详情/说明": l["detail"] or "",
             })
         st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
+        export_button(pd.DataFrame(rows), "操作留痕台账.csv", "btn_logs_export")
         forced_logs = [l for l in logs if l["forced"]]
         if forced_logs:
             with st.expander("强制操作理由清晰视图（%d 条）" % len(forced_logs), expanded=(forced == "仅强制")):
@@ -5315,6 +5609,7 @@ def page_approval():
     recs.sort(key=lambda x: x["申请时间"], reverse=True)
     if recs:
         st.dataframe(pd.DataFrame(recs), use_container_width=True, hide_index=True)
+        export_button(pd.DataFrame(recs), "申请记录台账.csv", "btn_ap_records_export")
     else:
         st.caption("暂无申请记录。")
 
@@ -5439,7 +5734,7 @@ def show_help_dialog():
          '</ul></div>')
     html('<div class="help-card"><div class="help-h">八、排班与替班规则口径</div>'
          '<div class="help-sub">月度排班（规则配置与手动改班）</div><ul class="help-list">'
-         '<li><b>规则 1 落地口径</b>：每个护理组每天（A/P/N 合计）至少 1 名 N2 及以上护士在岗；N0 护士值 N 班当晚必须有同组 N2 及以上护士同上 N 班带教。医生规则：一组手术日周一/三/五、二组周二/四；高年资固定门诊放非手术日；孙晓萌不单独值病房夜班/急诊夜班一线（须有二线听班）；赵子豪可单独值夜班一线；夜班后次日休覆盖病房夜班、急诊夜班；连续夜班上限与周工时上限对医护均校验（原「每班均需 N2+」在 5 名 N2+、每周 5 天工作制下不可行，故采用可落地口径）。</li>'
+         '<li><b>规则 1 落地口径</b>：每个护理组每天（A/P/N 合计）至少 1 名 N2 及以上护士在岗；N0 护士值 N 班当晚必须有同组 N2 及以上护士同上 N 班带教。医生规则：医护周六周日均正常上班值班并安排手术——医疗一组手术日周一/三/五/周日、医疗二组周二/四/周六，周末安排病房白班/病房夜班/急诊夜班（一线+二线听班，周日班种按周交替）；高年资固定门诊放非手术日；孙晓萌不单独值病房夜班/急诊夜班一线（须有二线听班）；赵子豪可单独值夜班一线；夜班后次日休覆盖病房夜班、急诊夜班；连续夜班上限与周工时上限对医护均校验（原「每班均需 N2+」在 5 名 N2+、每周 5 天工作制下不可行，故采用可落地口径）。</li>'
          '<li><b>规则配置生效</b>：保存后上方违规清单与实时校验立即按新参数计算（例如把连续夜班上限调到 3，杨柳的预设违规消失；调低到 1 会暴露更多连续夜班）。点击「重新生成下月草稿」后按新参数重新校验；预设 3 个演示点（杨柳连续夜班、徐丽丽 N0 单独夜班、郑凯文手术/门诊冲突）仍固定注入，用于演示规则开关效果。</li>'
          '<li><b>违规与强制</b>：红色「未处理」违规需处理；点击「定位修改」将在下方编辑区默认选中该人员与该日期。已填写理由强制保留的违规显示为橙色「已强制」，不再计入未处理。当前为草稿时，发布后未处理的违规仍会保留标红，不会阻断发布。</li>'
          '<li><b>演示提示</b>：① 修正违规——选中杨柳 17 日改 A/P（或将徐丽丽 9 日改 A/P、郑凯文冲突日改「手术日」或「门诊日」）可消除对应违规；② 强制排班——把杨柳 20 日「休」改为「N」会产生「连续夜班超限」，此时下方出现黄字警告与强制理由输入框，填写理由后点「强制排班」即可生效并在表格中显示橙色「已强制」。合法新班次按角色给出：医生=手术日/门诊日/教学/病房白班·一线/病房白班·二线/病房夜班·一线/病房夜班·二线/急诊夜班·一线/急诊夜班·二线/休；护士=A/P/N/休；医助=跟台/跟诊/休。</li>'
@@ -5492,7 +5787,7 @@ def show_help_dialog():
          '</ul></div>')
     html('<div class="help-card"><div class="help-h">十一、派遣支援口径</div><ul class="help-list">'
          '<li><b>制度依据与规则</b>：① 对口帮扶选派：选派业务骨干，任务期限连续不少于 6 个月；任务来源分卫健委指令性帮扶任务、医联体协议任务、应急支援三类。② 派驻待遇：支援期间保留人事关系与原绩效（基本绩效系数 1.000），按自然天数计发基层工作津贴（120 元/天）与交通生活补助（40 元/天）。③ 职称晋升：申报副高及以上职称须累计一年以上基层 / 对口支援经历；援外、援藏、援疆、援青经历同等条件优先。④ 继续医学教育：每年继续教育学分不少于 25 分且不少于 90 学时；政府指令性任务当年累计满 3 个月且考核合格，视同完成当年 25 学分。⑤ 申报门槛：近三年年度考核均需合格以上；处于投诉 / 差错 / 处分影响期内的一票否决，不得申报晋升。</li>'
-         '<li><b>双通道流程</b>：组织选派 / 个人申请 → 护士长审批 → 科主任审批 → 上报人事处备案 → 派出；派出后自动联动排班、考勤、绩效、学分、晋升。</li>'
+         '<li><b>双通道流程</b>：组织选派 / 个人申请 → 审批 → 上报人事处备案 → 派出；其中<b>医师 / 医助由科主任直接审核，不经过护士长</b>，护理人员为护士长审批 → 科主任审批；派出后自动联动排班、考勤、绩效、学分、晋升。</li>'
          '<li><b>在援管理</b>：当年指令性任务累计满 3 个月后自动视同完成当年学分；到期前 15 天系统给出期满提醒，期满返岗与考核鉴定由审核人（科主任 / 护士长）办理。</li>'
          '<li><b>在招任务与申请</b>：在招任务可自主报名——以当前登录人提交个人意愿说明，系统硬条件自动资格审查（不符合当场退回并注明原因）；组织选派筛选条件由审核人调整并留痕，当前为默认口径只读展示候选结果；派遣确认与人力不足预警处理由审核人办理。</li>'
          '</ul></div>')

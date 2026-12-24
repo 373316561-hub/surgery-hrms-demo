@@ -915,11 +915,15 @@ def _generate_rows_core(month, persons, cfg):
     residents = [p for p in pool if p["category"] == "医生" and (p.get("title") or "") == "住院医师"]
     qualified = [p for p in pool if p["category"] == "医生" and rules.title_rank(p.get("title") or "") >= 2]
     emerg_docs = [p for p in qualified if rules.has_emergency_surgery_ability(p)]
+    # 先排夜班（为夜班预留周班次额度），再排病房白班
     for idx, ds in enumerate(dates):
         wd = db.parse_date(ds).weekday()
-        # 夜班：周四至周日；病房夜班/急诊夜班交替（周二/周五/周日为急诊夜班）
+        # 夜班：周四至周日；周五固定急诊夜班，周日按周次奇偶在急诊夜班/病房夜班间交替（覆盖两类夜班）
         if wd in (3, 4, 5, 6):
-            night_kind = "急诊夜班" if wd in (1, 4, 6) else "病房夜班"
+            if wd == 6:
+                night_kind = "急诊夜班" if (_week_no(ds) % 2 == 0) else "病房夜班"
+            else:
+                night_kind = "急诊夜班" if wd == 4 else "病房夜班"
             first_cands = [p for p in residents if _assignable(p, ds, True)]
             second_pool = emerg_docs if night_kind == "急诊夜班" else qualified
             second_cands = [p for p in second_pool if _assignable(p, ds, True)]
@@ -933,17 +937,17 @@ def _generate_rows_core(month, persons, cfg):
                 if idx + 1 < ndays:
                     rest_blocked.add((p1["id"], dates[idx + 1]))
                     rest_blocked.add((p2["id"], dates[idx + 1]))
-        # 病房白班：周一至周四，一线 + 二线成对
-        if wd in (0, 1, 2, 3):
-            first_cands = [p for p in residents if _assignable(p, ds, False)]
-            second_cands = [p for p in qualified if _assignable(p, ds, False)]
-            if first_cands and second_cands:
-                off1 = (idx + _week_no(ds)) % len(first_cands)
-                p1 = first_cands[off1]
-                off2 = (idx + 2 + _week_no(ds)) % len(second_cands)
-                p2 = second_cands[off2]
-                rmap[(p1["id"], ds)]["shift"] = "病房白班·一线"
-                rmap[(p2["id"], ds)]["shift"] = "病房白班·二线"
+    # 病房白班：每日（含周六/周日）尝试一线 + 二线成对排班；固定手术日/教学日不覆盖
+    for idx, ds in enumerate(dates):
+        first_cands = [p for p in residents if _assignable(p, ds, False)]
+        second_cands = [p for p in qualified if _assignable(p, ds, False)]
+        if first_cands and second_cands:
+            off1 = (idx + _week_no(ds)) % len(first_cands)
+            p1 = first_cands[off1]
+            off2 = (idx + 2 + _week_no(ds)) % len(second_cands)
+            p2 = second_cands[off2]
+            rmap[(p1["id"], ds)]["shift"] = "病房白班·一线"
+            rmap[(p2["id"], ds)]["shift"] = "病房白班·二线"
 
     # 套入不可用：强制休（覆盖固定/周期）
     for (pid, ds) in cells:

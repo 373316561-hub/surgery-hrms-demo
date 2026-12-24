@@ -871,6 +871,36 @@ def _migrate_schema(conn):
                 conn.execute("UPDATE %s SET shift='病房夜班·二线' WHERE shift='二线'" % _tbl)
         except Exception:
             pass
+    # v0.48：医师/医助派遣支援申请由科主任直接审核（不经过护士长）：历史待护士长审批的医师/医助申请迁移到待科主任审批
+    try:
+        if _table_columns(conn, "support_applications") and _table_columns(conn, "persons"):
+            conn.execute(
+                "UPDATE support_applications SET status='待科主任审批' "
+                "WHERE status='待护士长审批' AND person_id IN (SELECT id FROM persons WHERE category!='护士')")
+    except Exception:
+        pass
+    # v0.48：周末手术日固定班模板（医疗二组周六、医疗一组周日；已有库幂等补种一次）
+    try:
+        if _table_columns(conn, "fixed_shift_templates") is not None and _table_columns(conn, "rule_config") is not None:
+            done = conn.execute("SELECT cfg_value FROM rule_config WHERE cfg_key='_v048_weekend_templates'").fetchone()
+            if done is None:
+                _now_ft = now_str()
+                _cnt_ft = conn.execute("SELECT COUNT(*) FROM fixed_shift_templates").fetchone()[0]
+                if int(_cnt_ft or 0) > 0:
+                    # 已有库：幂等补种周末手术日模板；全新库由 seed_database 一次性写入 11 条，避免重复
+                    for _grp, _wd in (("医疗二组", 5), ("医疗一组", 6)):
+                        exists = conn.execute(
+                            "SELECT id FROM fixed_shift_templates WHERE kind='手术日' AND target_type='医疗组' AND group_name=? AND weekday=? AND active=1",
+                            (_grp, _wd)).fetchone()
+                        if exists is None:
+                            conn.execute(
+                                "INSERT INTO fixed_shift_templates (kind, target_type, person_id, group_name, weekday, half_day, note, active, updated_by, created_at, updated_at) "
+                                "VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+                                ("手术日", "医疗组", 0, _grp, _wd, "全天", "系统预置（周末手术日）", 1, "系统初始化", _now_ft, _now_ft))
+                conn.execute("INSERT OR REPLACE INTO rule_config (cfg_key, cfg_value, updated_at) VALUES (?,?,?)",
+                             ("_v048_weekend_templates", "1", _now_ft))
+    except Exception:
+        pass
     # v0.44：固定班层教学活动默认模板（一次设定长期生效；已有数据不重复写入）
     try:
         cols_t = _table_columns(conn, "teaching_activities")
@@ -1134,6 +1164,8 @@ def seed_database(log_seed=True):
             ("手术日", "医疗组", 0, "医疗一组", 4, "全天"),
             ("手术日", "医疗组", 0, "医疗二组", 1, "全天"),
             ("手术日", "医疗组", 0, "医疗二组", 3, "全天"),
+            ("手术日", "医疗组", 0, "医疗二组", 5, "全天"),
+            ("手术日", "医疗组", 0, "医疗一组", 6, "全天"),
         ]
         for kind, ttype, pid, gname, wd, hd in ft_rows:
             conn.execute(
@@ -1183,7 +1215,7 @@ def seed_database(log_seed=True):
             add_log("系统", "系统", "初始化演示数据", target="演示数据库",
                     new_value="20 名人员、本月（%s）已发布排班 %d 条、上一自然月（%s）已发布排班 %d 条、当前双周周期已发布排班 %d 条" % (
                         cm, len(base_rows), pm, len(pm_rows), bw_n),
-                    detail="预置王建国支援中（对口支援 4/6 个月）与 2 项支援任务、医疗一组人力不足提示、当月考勤打卡数据集（含 3 条预埋异常：赵子豪/王芳迟到、徐丽丽漏打卡；含徐丽丽合规 N 班）、李婷继教学分 22/25 与晋升待办、郑丽华历史基层服务 9 个月、郑凯文纪律记录、全员年度考核与发展记录、晋升申报演示数据（郑丽华 基层 9/12；李婷 N2→N3 22/25）、预置 2 月可用性（李婷 10–12 日已批准年假、陈志远 20 日外出开会）与固定班模板 9 条、当前双周周期正式排班、上一自然月（%s）已发布排班与已公示绩效演示数据（1 条人工调整、1 条已处理申诉）等" % pm,
+                    detail="预置王建国支援中（对口支援 4/6 个月）与 2 项支援任务、医疗一组人力不足提示、当月考勤打卡数据集（含 3 条预埋异常：赵子豪/王芳迟到、徐丽丽漏打卡；含徐丽丽合规 N 班）、李婷继教学分 22/25 与晋升待办、郑丽华历史基层服务 9 个月、郑凯文纪律记录、全员年度考核与发展记录、晋升申报演示数据（郑丽华 基层 9/12；李婷 N2→N3 22/25）、预置 2 月可用性（李婷 10–12 日已批准年假、陈志远 20 日外出开会）与固定班模板 11 条（含周末手术日：医疗二组周六 / 医疗一组周日）、当前双周周期正式排班、上一自然月（%s）已发布排班与已公示绩效演示数据（1 条人工调整、1 条已处理申诉）等" % pm,
                     conn=conn)
 
     # ---------------- 上一自然月绩效演示数据（静默生成，不产生审计日志；失败不阻塞启动） ----------------
