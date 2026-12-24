@@ -30,9 +30,33 @@ def dashboard_data():
     # 今日出勤（按本月排班）
     today_work = [r for r in rows if r["work_date"] == today and r["shift"] != "休"]
     today_work = [r for r in today_work if p_by_id.get(r["person_id"], {}).get("status") == "在岗"]
-    today_night = len([r for r in today_work if r["shift"] in ({"N"} | set(rules.NIGHT_STATES.get("医生") or set()) | {"一线", "二线"})])
+    _night_set = ({"N"} | set(rules.NIGHT_STATES.get("医生") or set()) | {"一线", "二线"})
+    today_night = len([r for r in today_work if r["shift"] in _night_set])
+    today_work_rows = []
+    for r in today_work:
+        p = p_by_id.get(r["person_id"]) or {}
+        today_work_rows.append({
+            "person_id": r["person_id"], "name": p.get("name") or "",
+            "category": p.get("category") or "", "title": p.get("title") or "",
+            "nurse_level": p.get("nurse_level") or "",
+            "group_name": p.get("group_name") or r.get("group_name") or "",
+            "shift": r["shift"], "is_night": r["shift"] in _night_set,
+        })
+    today_work_rows.sort(key=lambda x: ({"医生": 0, "护士": 1, "医助": 2}.get(x["category"], 9), x["name"]))
 
     pending_gaps = leave.list_gaps(status="待替班")
+
+    # 本月手术台次明细（在岗医生月度工作量汇总；支援中不计）
+    surgery_rows = []
+    for p in persons:
+        if p["category"] == "医生" and p["status"] == "在岗":
+            w = performance.workload_seed(p, cm)
+            surgery_rows.append({
+                "name": p["name"], "title": p.get("title") or "",
+                "group_name": p.get("group_name") or "",
+                "surgery_count": int(w.get("surgery_count") or 0),
+            })
+    surgery_rows.sort(key=lambda x: (-x["surgery_count"], x["name"]))
 
     # 夜班热力图（本月，按人员 × 日）
     y, m = [int(x) for x in cm.split("-")]
@@ -80,8 +104,10 @@ def dashboard_data():
         "month": cm, "today": today, "persons": persons,
         "total": len(persons), "cat_counts": cat_counts, "in_pool_count": len(in_pool),
         "today_work_count": len(today_work), "today_night": today_night,
+        "today_work_rows": today_work_rows,
         "pending_gaps": pending_gaps, "pending_gap_count": len(pending_gaps),
-        "month_surgery_total": performance.month_surgery_total(cm),
+        "month_surgery_total": sum(x["surgery_count"] for x in surgery_rows),
+        "surgery_rows": surgery_rows,
         "heat_rows": heat_rows, "heat_dates": dates,
         "usage": usage, "leaves": leaves,
         "promotions": promos, "assignments": assignments,

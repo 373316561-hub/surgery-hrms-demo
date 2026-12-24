@@ -360,6 +360,21 @@ table.simple tr.row-danger td {background: rgba(255,107,139,.12); color:#ffb3c4;
 .st-key-pp_card_wrap_persons:focus-within .metric-card,
 .st-key-pp_card_wrap_days:focus-within .metric-card,
 .st-key-pp_card_wrap_risks:focus-within .metric-card {transform:translateY(-2px); border-color:rgba(255,154,69,.65) !important; box-shadow:0 6px 22px rgba(255,138,60,.18) !important;}
+/* ---------- 科室看板指标卡可点击明细（v0.47，原生按钮覆盖整卡，保持登录会话） ---------- */
+.st-key-dash_cards_grid [data-testid="stHorizontalBlock"] {gap:14px !important; align-items:stretch !important;}
+.st-key-dash_cards_grid [data-testid="column"] {padding:0 2px !important;}
+.st-key-dash_cards_grid .metric-card {height:100%;}
+.st-key-dash_card_wrap_total, .st-key-dash_card_wrap_today, .st-key-dash_card_wrap_gaps, .st-key-dash_card_wrap_surgery {position:relative; height:100%;}
+.st-key-dash_card_total, .st-key-dash_card_today, .st-key-dash_card_gaps, .st-key-dash_card_surgery {position:absolute !important; inset:0 !important; z-index:8; margin:0 !important;}
+.st-key-dash_card_total button, .st-key-dash_card_today button, .st-key-dash_card_gaps button, .st-key-dash_card_surgery button {width:100% !important; height:100% !important; opacity:0 !important; cursor:pointer !important; border:none !important; min-height:0 !important;}
+.st-key-dash_card_wrap_total:has(.st-key-dash_card_total button:hover) .metric-card,
+.st-key-dash_card_wrap_today:has(.st-key-dash_card_today button:hover) .metric-card,
+.st-key-dash_card_wrap_gaps:has(.st-key-dash_card_gaps button:hover) .metric-card,
+.st-key-dash_card_wrap_surgery:has(.st-key-dash_card_surgery button:hover) .metric-card,
+.st-key-dash_card_wrap_total:focus-within .metric-card,
+.st-key-dash_card_wrap_today:focus-within .metric-card,
+.st-key-dash_card_wrap_gaps:focus-within .metric-card,
+.st-key-dash_card_wrap_surgery:focus-within .metric-card {transform:translateY(-2px); border-color:rgba(255,154,69,.65) !important; box-shadow:0 6px 22px rgba(255,138,60,.18) !important;}
 </style>"""
 
 
@@ -692,16 +707,105 @@ def page_dashboard():
     st.title("科室看板")
     show_flash()
     d = dashboard.dashboard_data()
-    cards = "".join([
-        metric_card("总人数", "%d 人" % d["total"], "医生 %d · 护士 %d · 医助 %d" % (
-            d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"])),
-        metric_card("今日出勤", "%d 人" % d["today_work_count"], "%s 排班口径；其中夜班在岗 %d 人；在岗池 %d 人" % (
-            rules.fmt_md(d["today"]), d["today_night"], d["in_pool_count"])),
-        metric_card("待替班缺口", "%d 个" % d["pending_gap_count"],
-                    "请假批准后自动生成" + ("；" + "、".join("%s %s" % (g["person_name"], rules.fmt_md(g["gap_date"])) for g in d["pending_gaps"][:3]) if d["pending_gaps"] else ""), tone="amber"),
-        metric_card("本月手术台次", "%d 台" % d["month_surgery_total"], "%s 月 · 在岗医生月度工作量汇总（支援中不计）" % d["month"], tone="violet"),
-    ])
-    html('<div class="metric-grid">' + cards + '</div>')
+    card = ss.get("dash_card_active") or ""
+    card_defs = [
+        ("total", "总人数", "%d 人" % d["total"], "医生 %d · 护士 %d · 医助 %d" % (
+            d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"]), ""),
+        ("today", "今日出勤", "%d 人" % d["today_work_count"], "%s 排班口径；其中夜班在岗 %d 人；在岗池 %d 人" % (
+            rules.fmt_md(d["today"]), d["today_night"], d["in_pool_count"]), ""),
+        ("gaps", "待替班缺口", "%d 个" % d["pending_gap_count"],
+         "请假批准后自动生成" + ("；" + "、".join("%s %s" % (g["person_name"], rules.fmt_md(g["gap_date"])) for g in d["pending_gaps"][:3]) if d["pending_gaps"] else ""), "amber"),
+        ("surgery", "本月手术台次", "%d 台" % d["month_surgery_total"], "%s 月 · 在岗医生月度工作量汇总（支援中不计）" % d["month"], "violet"),
+    ]
+    with st.container(key="dash_cards_grid"):
+        _dcols = st.columns(4)
+        for i, (ckey, clabel, cval, csub, ctone) in enumerate(card_defs):
+            with _dcols[i]:
+                with st.container(key="dash_card_wrap_%s" % ckey):
+                    html(metric_card_link(clabel, cval, csub, ckey, card, tone=ctone))
+                    if st.button("查看%s明细" % clabel, key="dash_card_%s" % ckey):
+                        ss["dash_card_active"] = ckey if ss.get("dash_card_active") != ckey else ""
+                        st.rerun()
+
+    if card:
+        panel = []
+        if card == "total":
+            _persons = d.get("persons") or []
+            _n_in = len([p for p in _persons if p.get("status") == "在岗"])
+            _n_sup = len([p for p in _persons if p.get("status") == "支援中"])
+            _n_other = len(_persons) - _n_in - _n_sup
+            panel.append('<b>总人数明细（%d 人）</b><div style="clear:both;"></div>' % len(_persons))
+            panel.append('<div class="small-note" style="margin-top:6px;">类别构成：医生 <b>%d</b> 人 / 护士 <b>%d</b> 人 / 医助 <b>%d</b> 人；状态：在岗 <b>%d</b> 人、支援中 <b>%d</b> 人%s。</div>' % (
+                d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"], _n_in, _n_sup,
+                ("、其他 %d 人" % _n_other) if _n_other else ""))
+            _trows = []
+            for _i, p in enumerate(_persons, 1):
+                _st_kind = "green" if p.get("status") == "在岗" else ("yellow" if p.get("status") == "支援中" else "red")
+                _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                    _i, esc(p.get("name") or ""), esc(p.get("category") or ""), esc(p.get("title") or "—"),
+                    esc(p.get("group_name") or "—"), esc(p.get("nurse_level") or "—"),
+                    badge(p.get("status") or "—", _st_kind), esc(p.get("account") or "—")))
+            panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>类别</th><th>职称</th><th>组别</th><th>护理层级</th><th>状态</th><th>账号</th></tr>%s</table></div>' % "".join(_trows))
+            panel.append('<div class="small-note" style="margin-top:6px;">合计：共 %d 人（医生 %d / 护士 %d / 医助 %d）。</div>' % (
+                len(_persons), d["cat_counts"]["医生"], d["cat_counts"]["护士"], d["cat_counts"]["助"]))
+        elif card == "today":
+            _tws = d.get("today_work_rows") or []
+            panel.append('<b>今日出勤明细（%s，%d 人）</b><div style="clear:both;"></div>' % (esc(rules.fmt_md(d["today"])), len(_tws)))
+            panel.append('<div class="small-note" style="margin-top:6px;">口径：当日排班为非「休」且在岗人员（按 %s 月排班）；其中夜班在岗 <b>%d</b> 人（N 班 / 病房夜班 / 急诊夜班）；在岗池 <b>%d</b> 人（不含支援中）。</div>' % (
+                esc(d["month"]), int(d.get("today_night") or 0), int(d.get("in_pool_count") or 0)))
+            if not _tws:
+                panel.append('<div class="ok-box" style="margin-top:8px;">%s 暂无在岗排班记录。</div>' % esc(rules.fmt_md(d["today"])))
+            else:
+                _trows = []
+                for _i, r in enumerate(_tws, 1):
+                    _tl = r.get("title") or ""
+                    if r.get("nurse_level"):
+                        _tl = (_tl + " / " if _tl else "") + r.get("nurse_level")
+                    _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                        _i, esc(r.get("name") or ""), esc(r.get("category") or ""), esc(_tl or "—"),
+                        esc(r.get("group_name") or "—"), esc(r.get("shift") or "—"),
+                        badge("夜班", "yellow") if r.get("is_night") else "—"))
+                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>类别</th><th>职称 / 层级</th><th>组别</th><th>当日班次</th><th>夜班标记</th></tr>%s</table></div>' % "".join(_trows))
+                panel.append('<div class="small-note" style="margin-top:6px;">合计：今日出勤 %d 人，其中夜班在岗 %d 人。</div>' % (len(_tws), len([r for r in _tws if r.get("is_night")])))
+        elif card == "gaps":
+            _gaps = d.get("pending_gaps") or []
+            panel.append('<b>待替班缺口明细（%d 个）</b><div style="clear:both;"></div>' % len(_gaps))
+            panel.append('<div class="small-note" style="margin-top:6px;">口径：请假 / 一般申请批准后自动生成待替班缺口（双周排班优先、其次月度排班）；由对应负责人（护士→护士长，医生/医助→科主任）选人确认补齐。</div>')
+            if not _gaps:
+                panel.append('<div class="ok-box" style="margin-top:8px;">当前无待替班缺口（请假批准后自动生成）。</div>')
+            else:
+                _trows = []
+                for _i, g in enumerate(_gaps, 1):
+                    _grp = g.get("home_group") or g.get("group_name") or "—"
+                    _scope = g.get("scope") or "月度"
+                    _period = g.get("period_key") or g.get("month") or "—"
+                    _trows.append('<tr><td>%d</td><td>%s</td><td>%s · %s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                        _i, esc(g.get("person_name") or ""), esc(g.get("category") or ""), esc(_grp),
+                        esc(rules.fmt_md(g.get("gap_date") or "")), esc(g.get("shift") or ""),
+                        esc(_scope), esc(_period), badge(g.get("status") or "待替班", "yellow")))
+                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>人员</th><th>类别 · 组别</th><th>日期</th><th>班次</th><th>范围</th><th>周期 / 月份</th><th>状态</th></tr>%s</table></div>' % "".join(_trows))
+                panel.append('<div class="small-note" style="margin-top:6px;">合计：当前待替班缺口 %d 个。</div>' % len(_gaps))
+        elif card == "surgery":
+            _srows = d.get("surgery_rows") or []
+            panel.append('<b>本月手术台次明细（%s，%d 台）</b><div style="clear:both;"></div>' % (esc(str(d["month"])), int(d.get("month_surgery_total") or 0)))
+            panel.append('<div class="small-note" style="margin-top:6px;">口径：在岗医生月度工作量汇总（支援中不计）；统计在岗医生 <b>%d</b> 人。</div>' % len(_srows))
+            if not _srows:
+                panel.append('<div class="ok-box" style="margin-top:8px;">当前无在岗医生工作量数据。</div>')
+            else:
+                _trows = []
+                for _i, r in enumerate(_srows, 1):
+                    _trows.append('<tr><td>%d</td><td>%s</td><td>%s</td><td>%s</td><td><b>%d</b></td></tr>' % (
+                        _i, esc(r.get("name") or ""), esc(r.get("title") or "—"), esc(r.get("group_name") or "—"),
+                        int(r.get("surgery_count") or 0)))
+                _trows.append('<tr><td colspan="4" style="text-align:right;"><b>合计</b></td><td><b>%d</b></td></tr>' % int(d.get("month_surgery_total") or 0))
+                panel.append('<div style="overflow-x:auto;margin-top:8px;"><table class="simple"><tr><th>序号</th><th>姓名</th><th>职称</th><th>组别</th><th>本月手术台次</th></tr>%s</table></div>' % "".join(_trows))
+                panel.append('<div class="small-note" style="margin-top:6px;">合计：%d 台（在岗医生 %d 人，支援中不计）。</div>' % (int(d.get("month_surgery_total") or 0), len(_srows)))
+        html('<div id="dash_card_detail" class="card" style="margin-top:10px;border-left:3px solid var(--primary);">%s</div>' % "".join(panel))
+        _dl1, _dl2 = st.columns([4.6, 1.2])
+        _dl1.caption("点击卡片或右侧按钮收起明细。")
+        if _dl2.button("收起明细 ×", key="btn_dash_card_close", use_container_width=True):
+            ss["dash_card_active"] = ""
+            st.rerun()
 
     st.subheader("夜班分布热力图（%s 月，颜色越深夜班越集中）" % d["month"])
     html('<div class="legend">'
