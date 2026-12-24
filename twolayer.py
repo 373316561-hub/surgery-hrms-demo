@@ -880,7 +880,7 @@ def _generate_rows_core(month, persons, cfg):
                 continue
             rmap[(p["id"], ds)]["shift"] = pat[i % 7]
 
-    # 周期层：医生一线/二线值班（按周轮换；二线须主治及以上；夜班后次日休）
+    # 周期层：医生班种结构（病房白班 / 病房夜班 / 急诊夜班 × 一线 / 二线，均为在班制不值24小时）
     def week_shifts(pid, ds):
         d = db.parse_date(ds)
         mon = d - timedelta(days=d.weekday())
@@ -892,80 +892,58 @@ def _generate_rows_core(month, persons, cfg):
                 cnt += 1
         return cnt
 
-    def can_night(pid, ds, second_line):
-        p = p_by_id.get(pid)
-        if p is None or p["category"] != "医生":
+    rest_blocked = set()  # 夜班后次日强制休息：该 (person_id, date) 不得再排其他班
+
+    def _assignable(p, ds, need_next_rest=False):
+        if p is None or p.get("category") != "医生" or p.get("status") != "在岗":
             return False
-        if (pid, ds) in cells:
+        r = rmap.get((p["id"], ds))
+        if r is None or r["shift"] != "休":
             return False
-        if second_line and rules.title_rank(p.get("title")) < 2:
+        if (p["id"], ds) in cells or (p["id"], ds) in rest_blocked:
             return False
-        cur = rmap.get((pid, ds))
-        if cur is None or cur["shift"] != "休":
+        if week_shifts(p["id"], ds) >= 6:
             return False
-        idx = dates.index(ds)
-        if idx + 1 < ndays:
-            nxt = rmap.get((pid, dates[idx + 1]))
-            if nxt is not None and nxt["shift"] != "休":
-                return False
-        if idx - 1 >= 0:
-            prev = rmap.get((pid, dates[idx - 1]))
-            if prev is not None and prev["shift"] in ("一线", "二线"):
-                return False
-        if week_shifts(pid, ds) >= 6:
-            return False
+        if need_next_rest:
+            idx0 = dates.index(ds)
+            if idx0 + 1 < ndays:
+                nr = rmap.get((p["id"], dates[idx0 + 1]))
+                if nr is None or nr["shift"] != "休":
+                    return False
         return True
 
-    def place(pid, ds, shift):
-        rmap[(pid, ds)]["shift"] = shift
-        idx = dates.index(ds)
-        if idx + 1 < ndays:
-            nr = rmap.get((pid, dates[idx + 1]))
-            if nr is not None:
-                nr["shift"] = "休"
-
-    def pick_night(ds, second_line, prefs):
-        for nm in prefs:
-            p = next((x for x in pool if x["name"] == nm), None)
-            if p is None:
-                continue
-            if can_night(p["id"], ds, second_line):
-                return p
-        return None
-
-    balance = bool(cfg.get("night_balance_enabled", True))
-    for i, ds in enumerate(dates):
+    residents = [p for p in pool if p["category"] == "医生" and (p.get("title") or "") == "住院医师"]
+    qualified = [p for p in pool if p["category"] == "医生" and rules.title_rank(p.get("title") or "") >= 2]
+    emerg_docs = [p for p in qualified if rules.has_emergency_surgery_ability(p)]
+    for idx, ds in enumerate(dates):
         wd = db.parse_date(ds).weekday()
-        if wd == 3:  # 周四 二线
-            p = pick_night(ds, True, ["陈志远", "郑凯文", "刘慧敏", "宋佳音"])
-            if p:
-                place(p["id"], ds, "二线")
-        elif wd == 4:  # 周五 二线 + 一线
-            p2 = pick_night(ds, True, ["刘慧敏", "宋佳音", "郑凯文", "陈志远"])
-            if p2:
-                place(p2["id"], ds, "二线")
-            p1 = pick_night(ds, False, ["孙晓萌", "赵子豪"])
-            if p1:
-                place(p1["id"], ds, "一线")
-        elif wd == 5:  # 周六 二线 + 一线
-            p2 = pick_night(ds, True, ["郑凯文", "刘慧敏", "宋佳音", "陈志远"])
-            if p2:
-                place(p2["id"], ds, "二线")
-            p1 = pick_night(ds, False, ["赵子豪", "宋佳音", "孙晓萌"])
-            if p1:
-                place(p1["id"], ds, "一线")
-        elif wd == 6:  # 周日 二线 + 一线（奇偶周轮换）
-            wn = _week_no(ds)
-            if balance:
-                prefs2 = ["宋佳音", "刘慧敏", "郑凯文", "陈志远"] if wn % 2 == 1 else ["刘慧敏", "宋佳音", "郑凯文", "陈志远"]
-            else:
-                prefs2 = ["宋佳音", "刘慧敏", "郑凯文", "陈志远"]
-            p2 = pick_night(ds, True, prefs2)
-            if p2:
-                place(p2["id"], ds, "二线")
-            p1 = pick_night(ds, False, ["孙晓萌", "宋佳音"])
-            if p1:
-                place(p1["id"], ds, "一线")
+        # 夜班：周四至周日；病房夜班/急诊夜班交替（周二/周五/周日为急诊夜班）
+        if wd in (3, 4, 5, 6):
+            night_kind = "急诊夜班" if wd in (1, 4, 6) else "病房夜班"
+            first_cands = [p for p in residents if _assignable(p, ds, True)]
+            second_pool = emerg_docs if night_kind == "急诊夜班" else qualified
+            second_cands = [p for p in second_pool if _assignable(p, ds, True)]
+            if first_cands and second_cands:
+                off1 = (idx + _week_no(ds)) % len(first_cands)
+                p1 = first_cands[off1]
+                off2 = (idx + 2 * _week_no(ds)) % len(second_cands)
+                p2 = second_cands[off2]
+                rmap[(p1["id"], ds)]["shift"] = night_kind + "·一线"
+                rmap[(p2["id"], ds)]["shift"] = night_kind + "·二线"
+                if idx + 1 < ndays:
+                    rest_blocked.add((p1["id"], dates[idx + 1]))
+                    rest_blocked.add((p2["id"], dates[idx + 1]))
+        # 病房白班：周一至周四，一线 + 二线成对
+        if wd in (0, 1, 2, 3):
+            first_cands = [p for p in residents if _assignable(p, ds, False)]
+            second_cands = [p for p in qualified if _assignable(p, ds, False)]
+            if first_cands and second_cands:
+                off1 = (idx + _week_no(ds)) % len(first_cands)
+                p1 = first_cands[off1]
+                off2 = (idx + 2 + _week_no(ds)) % len(second_cands)
+                p2 = second_cands[off2]
+                rmap[(p1["id"], ds)]["shift"] = "病房白班·一线"
+                rmap[(p2["id"], ds)]["shift"] = "病房白班·二线"
 
     # 套入不可用：强制休（覆盖固定/周期）
     for (pid, ds) in cells:

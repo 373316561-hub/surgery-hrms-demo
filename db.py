@@ -599,6 +599,21 @@ CREATE TABLE IF NOT EXISTS bw_change_requests (
     reviewed_at TEXT DEFAULT '',
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS consult_registrations (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    month TEXT NOT NULL,
+    work_date TEXT NOT NULL,
+    consult_time TEXT DEFAULT '',
+    requesting_dept TEXT DEFAULT '',
+    patient_name TEXT DEFAULT '',
+    consult_type TEXT DEFAULT '普通会诊',
+    doctor_id INTEGER NOT NULL,
+    doctor_name TEXT DEFAULT '',
+    shift_name TEXT DEFAULT '病房白班·一线',
+    note TEXT DEFAULT '',
+    operator TEXT DEFAULT '',
+    created_at TEXT
+);
 CREATE TABLE IF NOT EXISTS teaching_activities (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     name TEXT NOT NULL,
@@ -848,6 +863,14 @@ def _migrate_schema(conn):
             conn.execute("ALTER TABLE training_credits ADD COLUMN project_name TEXT DEFAULT ''")
         if "obtained_date" not in cols:
             conn.execute("ALTER TABLE training_credits ADD COLUMN obtained_date TEXT DEFAULT ''")
+    # v0.46：旧版医生「一线 / 二线」班次迁移为新班种+层级（病房夜班·一线 / 病房夜班·二线）
+    for _tbl in ("schedule_rows", "bw_rows"):
+        try:
+            if _table_columns(conn, _tbl):
+                conn.execute("UPDATE %s SET shift='病房夜班·一线' WHERE shift='一线'" % _tbl)
+                conn.execute("UPDATE %s SET shift='病房夜班·二线' WHERE shift='二线'" % _tbl)
+        except Exception:
+            pass
     # v0.44：固定班层教学活动默认模板（一次设定长期生效；已有数据不重复写入）
     try:
         cols_t = _table_columns(conn, "teaching_activities")
@@ -917,8 +940,8 @@ def seed_database(log_seed=True):
             ("郑凯文", "医生", "副主任医师", "", "医疗一组", "", years_ago(15), "在岗", "医疗一组（王建国支援期间任一组代理负责人）", 0, 0, 0, 0),
             ("刘慧敏", "医生", "主治医师", "", "医疗二组", "", years_ago(13), "在岗", "医疗二组组长", 0, 1, 0, 0),
             ("宋佳音", "医生", "主治医师", "", "医疗二组", "", years_ago(10), "在岗", "医疗二组", 0, 0, 0, 0),
-            ("赵子豪", "医生", "住院医师", "", "医疗一组", "", years_ago(3), "在岗", "住院医师（3 年），可单独值一线班", 0, 0, 0, 1),
-            ("孙晓萌", "医生", "住院医师", "", "医疗二组", "", years_ago(2), "在岗", "住院医师（2 年），不单独值一线班，需主治及以上二线搭班", 0, 0, 1, 0),
+            ("赵子豪", "医生", "住院医师", "", "医疗一组", "", years_ago(3), "在岗", "住院医师（3 年），可单独值夜班一线", 0, 0, 0, 1),
+            ("孙晓萌", "医生", "住院医师", "", "医疗二组", "", years_ago(2), "在岗", "住院医师（2 年），不单独值病房夜班/急诊夜班一线，须有二线听班", 0, 0, 1, 0),
             ("吴雅芳", "护士", "主管护师", "N4", "机动", "", years_ago(17), "在岗", "护士长，不固定分组，机动排班", 0, 0, 0, 0),
             ("郑丽华", "护士", "护师", "N3", "护理一组", "", years_ago(14), "在岗", "护理一组组长", 0, 0, 0, 0),
             ("李婷", "护士", "护师", "N2", "护理一组", "", years_ago(8), "在岗", "护理一组；晋升 N3 条件核对中（继续教育学分差 3 分）", 0, 0, 0, 0),

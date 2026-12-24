@@ -719,19 +719,42 @@ def validate_period(period_key, rows, persons, config):
             if not p.get("needs_backup") or p["status"] != "在岗":
                 continue
             for ds in date_strs:
-                if state_of(p["id"], ds) != "一线":
+                st = state_of(p["id"], ds)
+                if st not in ("病房夜班·一线", "急诊夜班·一线"):
                     continue
+                need_second = "病房夜班·二线" if st == "病房夜班·一线" else "急诊夜班·二线"
                 has_second = False
                 for r in rows:
-                    if r["work_date"] != ds or r["shift"] != "二线":
+                    if r["work_date"] != ds or r["shift"] != need_second:
                         continue
                     p2 = person_by_id.get(r["person_id"])
                     if p2 is not None and p2["category"] == "医生" and p2["status"] == "在岗" and rules.title_rank(p2.get("title")) >= 2:
+                        if need_second == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p2):
+                            continue
                         has_second = True
                         break
                 if not has_second:
-                    add("sun_needs_second_line", "一线班无二线搭班", p["id"], [ds], ds,
-                        "%s %s 排一线班，当日无主治及以上二线班搭班" % (p["name"], rules.fmt_md(ds)))
+                    add("sun_needs_second_line", "夜班一线无二线听班", p["id"], [ds], ds,
+                        "%s %s 排「%s」，当日无「%s」听班（不单独值夜班一线）" % (p["name"], rules.fmt_md(ds), st, need_second))
+
+    # ---- 医生班种层级资格 ----
+    for r in rows:
+        sh = r.get("shift") or ""
+        if sh not in rules.DOCTOR_FIRST_LINE_SHIFTS and sh not in rules.DOCTOR_SECOND_LINE_SHIFTS:
+            continue
+        p = person_by_id.get(r.get("person_id"))
+        if p is None or p.get("category") != "医生" or p.get("status") != "在岗":
+            continue
+        ds = r["work_date"]
+        if sh in rules.DOCTOR_FIRST_LINE_SHIFTS and (p.get("title") or "") != "住院医师":
+            add("doctor_first_line_qualification", "一线班资格不符", p["id"], [ds], ds,
+                "%s %s 排「%s」：一线班由住院医师执行（现职称 %s）" % (p["name"], rules.fmt_md(ds), sh, p.get("title") or "—"))
+        if sh in rules.DOCTOR_SECOND_LINE_SHIFTS and rules.title_rank(p.get("title") or "") < 2:
+            add("doctor_second_line_qualification", "二线班资格不符", p["id"], [ds], ds,
+                "%s %s 排「%s」：二线班须主治及以上（现职称 %s）" % (p["name"], rules.fmt_md(ds), sh, p.get("title") or "—"))
+        if sh == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p):
+            add("emergency_night_qualification", "急诊夜班二线资格不符", p["id"], [ds], ds,
+                "%s %s 排「急诊夜班·二线」：须主治及以上且具备急诊手术能力" % (p["name"], rules.fmt_md(ds)))
 
     if config.get("surgery_clinic_mutex", True):
         for r in rows:
@@ -821,7 +844,7 @@ def recommend_substitutes(gap, cfg=None):
     lk = rows_lookup(rows)
     limit = int(cfg.get("substitute_weekly_night_limit", 3))
     mode = cfg.get("substitute_level_mode", "N2+")
-    is_night_gap = gap["shift"] in ("N", "一线", "二线")
+    is_night_gap = gap["shift"] in ({"N"} | set(rules.NIGHT_STATES.get("医生") or set()) | {"一线", "二线"})
     recommended = []
     for p in persons:
         if p["id"] == gap["person_id"] or p["status"] != "在岗":
@@ -842,9 +865,14 @@ def recommend_substitutes(gap, cfg=None):
                 level_ok = rules.level_rank(p.get("nurse_level")) >= rules.level_rank(orig.get("nurse_level"))
                 level_desc = "%s（≥%s）" % (p.get("nurse_level") or "", orig.get("nurse_level") or "")
         elif p["category"] == "医生":
-            if gap["shift"] in ("一线", "二线"):
+            if gap["shift"] in rules.DOCTOR_FIRST_LINE_SHIFTS or gap["shift"] == "一线":
+                level_ok = (p.get("title") or "") == "住院医师"
+                level_desc = "%s（住院医师）" % (p.get("title") or "")
+            elif gap["shift"] in rules.DOCTOR_SECOND_LINE_SHIFTS or gap["shift"] == "二线":
                 level_ok = rules.title_rank(p.get("title")) >= 2
-                level_desc = "%s（主治及以上）" % p.get("title")
+                if gap["shift"] == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p):
+                    level_ok = False
+                level_desc = "%s（主治及以上%s）" % (p.get("title"), "，具备急诊手术能力" if gap["shift"] == "急诊夜班·二线" else "")
             else:
                 level_desc = p.get("title") or ""
             if gap["shift"] == "一线" and p.get("needs_backup"):

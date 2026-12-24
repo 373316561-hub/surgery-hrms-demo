@@ -261,7 +261,7 @@ def precheck_period(period_key):
                 cnt2 += 1
             if cnt2 == 0:
                 risks.append({"type": "二线搭班缺口", "date": ds,
-                              "message": "%s 无可用二线搭班医生（孙晓萌一线班，事前登记后），建议协调" % rules.fmt_md(ds)})
+                              "message": "%s 无可用二线听班医生（孙晓萌夜班一线须二线听班，事前登记后），建议协调" % rules.fmt_md(ds)})
     return {"period_key": period_key, "info": info, "conditions": conds,
             "total_conditions": len(conds), "total_persons": total_persons,
             "total_person_days": total_days, "risks": risks}
@@ -348,14 +348,17 @@ def repair_period_rows(period_key, rows, persons, cfg, conditioned):
                 if (bp["id"], ds) in conditioned:
                     continue
                 brow = lookup.get((bp["id"], ds))
-                if brow is None or brow["shift"] != "一线":
+                if brow is None or brow["shift"] not in ("病房夜班·一线", "急诊夜班·一线"):
                     continue
+                need_second = "病房夜班·二线" if brow["shift"] == "病房夜班·一线" else "急诊夜班·二线"
                 has_second = False
                 for r in rows:
-                    if r["work_date"] != ds or r["shift"] != "二线":
+                    if r["work_date"] != ds or r["shift"] != need_second:
                         continue
                     p2 = p_by_id.get(r["person_id"])
                     if p2 is not None and p2["category"] == "医生" and p2.get("status") == "在岗" and rules.title_rank(p2.get("title")) >= 2:
+                        if need_second == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p2):
+                            continue
                         has_second = True
                         break
                 if has_second:
@@ -367,6 +370,8 @@ def repair_period_rows(period_key, rows, persons, cfg, conditioned):
                         continue
                     if rules.title_rank(p.get("title")) < 2:
                         continue
+                    if need_second == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p):
+                        continue
                     if (p["id"], ds) in conditioned:
                         continue
                     rr = lookup.get((p["id"], ds))
@@ -374,7 +379,7 @@ def repair_period_rows(period_key, rows, persons, cfg, conditioned):
                         continue
                     if idx > 0:
                         prev_r = lookup.get((p["id"], dates[idx - 1]))
-                        if prev_r is not None and prev_r["shift"] in ("一线", "二线"):
+                        if prev_r is not None and prev_r["shift"] in rules.NIGHT_STATES.get("医生", set()):
                             continue
                     rest_next = False
                     nrow = None
@@ -395,8 +400,8 @@ def repair_period_rows(period_key, rows, persons, cfg, conditioned):
                 if chosen is None:
                     continue
                 p, rr, rest_next, nrow = chosen
-                rr["shift"] = "二线"
-                repairs.append("自动重排：%s %s 休→二线（补%s一线班二线搭班）" % (p["name"], rules.fmt_md(ds), bp["name"]))
+                rr["shift"] = need_second
+                repairs.append("自动重排：%s %s 休→%s（补%s%s班二线听班）" % (p["name"], rules.fmt_md(ds), need_second, bp["name"], brow["shift"]))
                 if rest_next and nrow is not None:
                     nrow["shift"] = "休"
                     repairs.append("自动重排：%s %s 门诊日→休（夜班后强制休息）" % (p["name"], rules.fmt_md(nrow["work_date"])))
@@ -596,14 +601,17 @@ def repair_month_rows(month, rows, persons, cfg, conditioned, protected_cells=No
                 if (bp["id"], ds) in conditioned:
                     continue
                 brow = lookup.get((bp["id"], ds))
-                if brow is None or brow["shift"] != "一线":
+                if brow is None or brow["shift"] not in ("病房夜班·一线", "急诊夜班·一线"):
                     continue
+                need_second = "病房夜班·二线" if brow["shift"] == "病房夜班·一线" else "急诊夜班·二线"
                 has_second = False
                 for r in rows:
-                    if r["work_date"] != ds or r["shift"] != "二线":
+                    if r["work_date"] != ds or r["shift"] != need_second:
                         continue
                     p2 = p_by_id.get(r["person_id"])
                     if p2 is not None and p2["category"] == "医生" and p2.get("status") == "在岗" and rules.title_rank(p2.get("title")) >= 2:
+                        if need_second == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p2):
+                            continue
                         has_second = True
                         break
                 if has_second:
@@ -615,6 +623,8 @@ def repair_month_rows(month, rows, persons, cfg, conditioned, protected_cells=No
                         continue
                     if rules.title_rank(p.get("title")) < 2:
                         continue
+                    if need_second == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p):
+                        continue
                     if (p["id"], ds) in conditioned or (p["id"], ds) in protected:
                         continue
                     rr = lookup.get((p["id"], ds))
@@ -622,7 +632,7 @@ def repair_month_rows(month, rows, persons, cfg, conditioned, protected_cells=No
                         continue
                     if idx > 0:
                         prev_r = lookup.get((p["id"], dates[idx - 1]))
-                        if prev_r is not None and prev_r["shift"] in ("一线", "二线"):
+                        if prev_r is not None and prev_r["shift"] in rules.NIGHT_STATES.get("医生", set()):
                             continue
                     rest_next = False
                     nrow = None
@@ -645,8 +655,8 @@ def repair_month_rows(month, rows, persons, cfg, conditioned, protected_cells=No
                 if chosen is None:
                     continue
                 p, rr, rest_next, nrow = chosen
-                rr["shift"] = "二线"
-                repairs.append("自动重排：%s %s 休→二线（补%s一线班二线搭班）" % (p["name"], rules.fmt_md(ds), bp["name"]))
+                rr["shift"] = need_second
+                repairs.append("自动重排：%s %s 休→%s（补%s%s班二线听班）" % (p["name"], rules.fmt_md(ds), need_second, bp["name"], brow["shift"]))
                 if rest_next and nrow is not None:
                     nrow["shift"] = "休"
                     repairs.append("自动重排：%s %s 门诊日→休（夜班后强制休息）" % (p["name"], rules.fmt_md(nrow["work_date"])))

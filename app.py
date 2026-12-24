@@ -234,6 +234,9 @@ table.sched td.cell {min-width:36px; font-weight:600;}
 .cell-surgery {background:#3a2716; color:#ffc98a;}
 .cell-clinic {background:#2e2547; color:#d9c6ff;}
 .cell-teaching {background:#1f3340; color:#8fdcff; box-shadow: inset 0 0 0 1px rgba(143,220,255,.28);}
+.cell-wardday {background:#1d3a34; color:#8fe3c8; box-shadow: inset 0 0 0 1px rgba(143,227,200,.25);}
+.cell-wardnight {background: linear-gradient(135deg,#ffc46b,#ff8a3d); color:#231006;}
+.cell-ernight {background:#8f2f55; color:#ffd0de;}
 .cell-conflict {background: linear-gradient(135deg,#ffb35c,#ff6b8b); color:#230d16;}
 .cell-grey {background:#0b0813; color: var(--muted);}
 .cell-viol {background: rgba(255,107,139,.22) !important; color:#ffb3c4 !important; box-shadow: inset 0 0 0 2px #ff6b8b !important;}
@@ -702,8 +705,8 @@ def page_dashboard():
 
     st.subheader("夜班分布热力图（%s 月，颜色越深夜班越集中）" % d["month"])
     html('<div class="legend">'
-         '<span><span class="box" style="background:linear-gradient(135deg,#ffc46b,#ff8a7a);"></span>N 班 / 一线值班</span>'
-         '<span><span class="box" style="background:#c2477a;"></span>二线值班</span>'
+         '<span><span class="box" style="background:linear-gradient(135deg,#ffc46b,#ff8a7a);"></span>N 班 / 病房夜班·一线 / 急诊夜班·一线</span>'
+         '<span><span class="box" style="background:#c2477a;"></span>病房夜班·二线 / 急诊夜班·二线</span>'
          '<span><span class="box" style="background:#0f0b18;"></span>白班（A/P/手术/门诊/跟台等）</span>'
          '<span><span class="box" style="background:#0a0712;"></span>休</span>'
          '<span>（悬停单元格查看当日班次）</span></div>')
@@ -975,12 +978,21 @@ def schedule_table_html(month, persons, rows, vs, gap_map):
             elif sh == "N":
                 cls = "cell-night"
                 text = "N"
+            elif sh in ("病房白班·一线", "病房白班·二线"):
+                cls = "cell-wardday"
+                text = esc(sh)
+            elif sh in ("病房夜班·一线", "病房夜班·二线"):
+                cls = "cell-wardnight"
+                text = esc(sh)
+            elif sh in ("急诊夜班·一线", "急诊夜班·二线"):
+                cls = "cell-ernight"
+                text = esc(sh)
             elif sh == "一线":
-                cls = "cell-night"
-                text = "一线"
+                cls = "cell-wardnight"
+                text = "病房夜班·一线"
             elif sh == "二线":
-                cls = "cell-night2"
-                text = "二线"
+                cls = "cell-wardnight"
+                text = "病房夜班·二线"
             elif sh == "手术日":
                 cls = "cell-surgery"
                 text = "手术"
@@ -1175,7 +1187,7 @@ def page_preplan():
                     if "N2" in rtype:
                         adv = "调整事前登记 / 协调同组 N2+ 护士；规则引擎生成草稿时将尝试自动重排补位"
                     elif "二线" in rtype:
-                        adv = "协调主治及以上医生二线搭班 / 调整登记；规则引擎生成草稿时将尝试自动重排补位"
+                        adv = "协调主治及以上医生二线听班 / 调整登记；规则引擎生成草稿时将尝试自动重排补位"
                     else:
                         adv = "调整事前登记 / 协调人员"
                     rrows.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
@@ -1633,8 +1645,10 @@ def _render_old_monthly_ui():
          '<span><span class="box" style="background:rgba(255,107,139,.25);border-color:#ff6b8b;"></span>红框 = 未处理违规</span>'
          '<span><span class="box" style="background:rgba(255,179,92,.22);border-color:#ffb35c;"></span>橙框「已强制」= 强制保留违规（悬停看理由）</span>'
          '<span><span class="box" style="background:#0f0b18;border:2px dashed #ffb35c;"></span>虚线「待替班」= 待补缺口</span>'
-         '<span><span class="box" style="background:linear-gradient(135deg,#ffc46b,#ff8a3d);"></span>N / 一线</span>'
-         '<span><span class="box" style="background:#8f2f55;"></span>二线</span>'
+         '<span><span class="box" style="background:linear-gradient(135deg,#ffc46b,#ff8a3d);"></span>N / 夜班一线</span>'
+         '<span><span class="box" style="background:#8f2f55;"></span>夜班二线</span>'
+         '<span><span class="box" style="background:#1d3a34;"></span>病房白班</span>'
+         '<span><span class="box" style="background:#8f2f55;"></span>急诊夜班</span>'
          '<span><span class="box" style="background:#2a2140;"></span>A 班</span>'
          '<span><span class="box" style="background:#3a2a18;"></span>P 班</span>'
          '<span><span class="box" style="background:#3a2716;"></span>手术</span>'
@@ -1644,7 +1658,7 @@ def _render_old_monthly_ui():
     rows_all = sch.get_month_rows(month)
     gap_map = leave.pending_gap_map(month)
     html(schedule_table_html(month, persons_all, rows_all, vs, gap_map))
-    html('<div class="small-note">医生显示 手术日/门诊日/一线/二线/休；护士显示 A/P/N/休（吴雅芳机动，少量 N）；医助显示 跟台/跟诊/休。'
+    html('<div class="small-note">医生显示 手术日/门诊日/教学/病房白班·一线/病房白班·二线/病房夜班·一线/病房夜班·二线/急诊夜班·一线/急诊夜班·二线/休；护士显示 A/P/N/休（吴雅芳机动，少量 N）；医助显示 跟台/跟诊/休。'
          '若人员当日在其他护理组替班，单元格下方标注实际工作护理组。表格可横向滚动，左侧人员列固定。</div>')
 
     with st.expander("调班申请（双人互换班次 + 自动合规校验）", expanded=False):
@@ -1741,7 +1755,7 @@ def _render_old_monthly_ui():
                 f_n2 = t2.checkbox("N2+ 每日覆盖（每组每天至少 1 名 N2+ 在岗）", value=bool(cfg["n2_daily_coverage"]), key="rc_n2")
                 f_n0 = t3.checkbox("N0 夜班需同组 N2+ 带教", value=bool(cfg["n0_night_needs_n2"]), key="rc_n0")
                 t4, t5, t6 = st.columns(3)
-                f_sun = t4.checkbox("孙晓萌一线班需二线搭班", value=bool(cfg["sun_needs_second_line"]), key="rc_sun")
+                f_sun = t4.checkbox("孙晓萌不单独值病房夜班/急诊夜班一线（须有二线听班）", value=bool(cfg["sun_needs_second_line"]), key="rc_sun")
                 f_mutex = t5.checkbox("手术日/门诊日互斥", value=bool(cfg["surgery_clinic_mutex"]), key="rc_mutex")
                 f_asst = t6.checkbox("医助跟随规则（组内主治及以上手术/门诊）", value=bool(cfg["assistant_follow"]), key="rc_asst")
                 t7, t8, t9 = st.columns(3)
@@ -1837,12 +1851,21 @@ def bw_table_html(period_key, persons, rows, gap_map):
             elif sh == "N":
                 cls = "cell-night"
                 text = "N"
+            elif sh in ("病房白班·一线", "病房白班·二线"):
+                cls = "cell-wardday"
+                text = esc(sh)
+            elif sh in ("病房夜班·一线", "病房夜班·二线"):
+                cls = "cell-wardnight"
+                text = esc(sh)
+            elif sh in ("急诊夜班·一线", "急诊夜班·二线"):
+                cls = "cell-ernight"
+                text = esc(sh)
             elif sh == "一线":
-                cls = "cell-night"
-                text = "一线"
+                cls = "cell-wardnight"
+                text = "病房夜班·一线"
             elif sh == "二线":
-                cls = "cell-night2"
-                text = "二线"
+                cls = "cell-wardnight"
+                text = "病房夜班·二线"
             elif sh == "手术日":
                 cls = "cell-surgery"
                 text = "手术"
@@ -2298,7 +2321,7 @@ def render_two_layer_section():
 
     # ================= 第 3 步：值班生成 =================
     st.divider()
-    st.markdown("### 第3步 值班生成：一键生成一线/二线值班草稿")
+    st.markdown("### 第3步 值班生成：一键生成医生班种值班草稿（病房白班 / 病房夜班 / 急诊夜班）")
     cfg_tl = rules.get_config()
     st.caption("当前规则：连续夜班上限 %s 个；周工时上限 %s 小时；每周夜班均衡：%s。" % (
         cfg_tl.get("max_night_streak", 2), cfg_tl.get("weekly_hours_limit", 50),
@@ -2376,7 +2399,16 @@ def render_two_layer_section():
                 else:
                     _gv = gmap.get(k, "休")
                     row_vals.append(_gv)
-                    row_css.append("background-color:#1f3340;color:#8fdcff;font-weight:700;" if _gv == "教学" else "")
+                    if _gv == "教学":
+                        row_css.append("background-color:#1f3340;color:#8fdcff;font-weight:700;")
+                    elif _gv in ("病房白班·一线", "病房白班·二线"):
+                        row_css.append("background-color:#1d3a34;color:#8fe3c8;font-weight:700;")
+                    elif _gv in ("病房夜班·一线", "病房夜班·二线"):
+                        row_css.append("background-color:#3a2716;color:#ffc98a;font-weight:700;")
+                    elif _gv in ("急诊夜班·一线", "急诊夜班·二线"):
+                        row_css.append("background-color:#8f2f55;color:#ffd0de;font-weight:700;")
+                    else:
+                        row_css.append("")
             grid_data.append(row_vals)
             grid_styles.append(row_css)
         grid_df = pd.DataFrame(grid_data, index=[p["name"] for p in p_order], columns=col_labels)
@@ -3322,7 +3354,7 @@ def _page_attendance_v027_legacy():
                          "调休换算(天)": "%.1f" % float(s["comp_days"]), "本月异常数": "%d" % int(s["exc_count"]),
                          "异常扣分": "%d" % int(s["penalty_points"])})
     st.dataframe(pd.DataFrame(rows), use_container_width=True, hide_index=True)
-    html('<div class="small-note">口径：出勤班次 = 本月排班非休班次数；夜班工时 = 护士 N 班、医生一线/二线 × 8h；'
+    html('<div class="small-note">口径：出勤班次 = 本月排班非休班次数；夜班工时 = 护士 N 班、医生病房夜班/急诊夜班（一线/二线）× 8h；'
          '加班工时 = 按周一至周日统计，每人每周工时超过 40h 的部分累计（每班 8h）；调休额度 = 加班工时 ÷ 8 换算为天（再加人工调整）。'
          '支援中人员显示「支援中」，不参与签到异常统计。吴雅芳（机动）每周 6 班 = 48h（≤周工时上限 50h），用于展示加班 → 调休换算。</div>')
     wy = next((s for s in stats if s["name"] == "吴雅芳"), None)
@@ -3377,7 +3409,7 @@ def page_attendance():
         s1, s2, s3, s4 = st.columns([1.2, 1.1, 1.2, 1.2])
         sim_name = s1.selectbox("模拟打卡人员", all_names, key="att_sim_person")
         sim_date = s2.date_input("打卡日期", min_value=month_first, max_value=month_last, key="att_sim_date")
-        sim_in = s3.text_input("上班打卡 HH:MM", key="att_sim_in", placeholder="HH:MM，如 08:00；N/一线班填 23:50")
+        sim_in = s3.text_input("上班打卡 HH:MM", key="att_sim_in", placeholder="HH:MM，如 08:00；N / 夜班填 23:50")
         sim_out = s4.text_input("下班打卡 HH:MM", key="att_sim_out", placeholder="HH:MM，如 16:05；留空=未打下班卡")
         if st.button("写入打卡记录（模拟）", type="primary", key="btn_att_sim_punch"):
             sim_p = db.get_person_by_name(sim_name)
@@ -3629,6 +3661,38 @@ def page_performance():
             badge(month, "blue"), "全员", badge("已公示" if pst == "已公示" else "草稿", "green" if pst == "已公示" else "yellow"),
             ("· 公示人 %s · %s" % (esc(pst_by), esc(pst_time))) if pst == "已公示" else "· 可人工调整系数，公示后员工可提交申诉"))
 
+    def _render_consult_section():
+        st.subheader("普通会诊登记（白班时段 · 计入工作量）")
+        if is_approver():
+            _c1, _c2, _c3, _c4 = st.columns([1.1, 1.0, 1.4, 1.4])
+            _consult_date = _c1.date_input("会诊日期", value=date.today(), key="consult_date")
+            _consult_time = _c2.text_input("会诊时间 HH:MM（白班 08:00–16:00）", value="10:00", key="consult_time")
+            _consult_dept = _c3.text_input("发起科室（必填）", key="consult_dept", placeholder="例如：心内科 / 急诊科")
+            _consult_patient = _c4.text_input("患者 / 床位（可选）", key="consult_patient")
+            _consult_note = st.text_input("备注（可选）", key="consult_note")
+            if st.button("登记普通会诊", type="primary", key="btn_consult_add"):
+                _cres = performance.register_consult(_consult_date, _consult_time, _consult_dept, _consult_patient, _consult_note, op())
+                if _cres.get("ok"):
+                    set_flash("success", "已登记普通会诊：%s %s 发起 → 归属当日「病房白班·一线」%s，计入工作量（生成/重新汇总绩效时计入会诊分）。" % (
+                        _consult_date.isoformat(), _consult_dept, _cres.get("doctor_name")))
+                    clear_widget_state("consult_dept", "consult_patient", "consult_note")
+                else:
+                    set_flash("error", _cres.get("msg") or "登记失败")
+                st.rerun()
+        else:
+            html('<div class="info-box">普通会诊登记由审核人（科主任 / 护士长）办理。</div>')
+        _cons_list = performance.list_consults(limit=20)
+        if _cons_list:
+            _cons_rows = [{"日期": c["work_date"], "时间": c["consult_time"], "发起科室": c["requesting_dept"],
+                           "患者/床位": c["patient_name"], "类型": c["consult_type"],
+                           "归属医生（病房白班·一线）": c["doctor_name"], "备注": c["note"],
+                           "登记人": c["operator"], "登记时间": c["created_at"]} for c in _cons_list]
+            st.dataframe(pd.DataFrame(_cons_rows), use_container_width=True, hide_index=True)
+        else:
+            st.caption("暂无普通会诊登记。")
+
+    _render_consult_section()
+
     if data["status"] is not None:
         trows = []
         for r in data["records"]:
@@ -3653,6 +3717,8 @@ def page_performance():
                 "带教规培学员数": _m_int("teaching_trainees"),
                 "授课课时": ("%.1f" % float(m.get("teaching_hours"))) if m.get("teaching_hours") is not None else "",
                 "教学分": ("%.2f" % float(m.get("teaching_score"))) if m.get("teaching_score") is not None else "",
+                "普通会诊次数": _m_int("consult_count"),
+                "会诊分": ("%.2f" % float(m.get("consult_score"))) if m.get("consult_score") is not None else "",
                 "工作量分": ("%.2f" % float(r["workload_score"] or 0)) if active else "",
                 "岗位均值": ("%.2f" % float(r["role_mean"] or 0)) if active else "",
                 "质量加减分": ("%.1f" % float(r["quality_score"] or 0)) if active else "",
@@ -4167,7 +4233,7 @@ def _page_support_v023_legacy():
                 pname = db.get_person(pdisp["person_id"])["name"]
                 html('<div class="alert-big"><div class="t">二次确认：确认派遣 %s 执行「%s」？</div>'
                      '<div class="s"><b>该人将退出排班</b>：状态更新为「支援中」，从本月及以后所有已有排班（本月已发布、下月草稿/已发布）中移除其全部班次并自动重算'
-                     '（如孙晓萌一线班的二线搭班自动补位、医助跟随重算）；已有绩效记录同步为「支援中 + 保留基本绩效 1.000 + 支援补贴 %.0f 元/月」；'
+                     '（如孙晓萌夜班一线的二线听班自动补位、医助跟随重算）；已有绩效记录同步为「支援中 + 保留基本绩效 1.000 + 支援补贴 %.0f 元/月」；'
                      '若医疗组在岗可值班医生低于冗余线 %d 人，将生成人力不足预警。<br/>'
                      '任务：%s ｜ 地点：%s ｜ 时长：%d 个月 ｜ 补贴：%.0f 元/月 ｜ 人选来源：%s%s</div></div>' % (
                          esc(pname), esc(pdisp["params"]["name"]), float(pdisp["params"]["subsidy_per_month"]),
@@ -5220,7 +5286,7 @@ def show_help_dialog():
          '<li>切换账号请点右上角「退出登录」，重新选择板块与账号登录。</li>'
          '</ul></div>')
     html('<div class="help-card help-card-ai"><div class="help-h">四、智能体与关键口径</div><ul class="help-list">'
-         '<li><b>AI 排班智能体 = 内置规则引擎（离线运行）</b>：生成草稿时自动规避登记日期，自动重排 N2+ 每日覆盖、孙晓萌一线二线搭班、N0 夜班带教与医助跟随；无法消解的结构性冲突保留为违规提示人工处理。</li>'
+         '<li><b>AI 排班智能体 = 内置规则引擎（离线运行）</b>：生成草稿时自动规避登记日期，自动重排 N2+ 每日覆盖、孙晓萌夜班一线二线听班、N0 夜班带教与医助跟随；无法消解的结构性冲突保留为违规提示人工处理。</li>'
          '<li><b>DeepSeek 大模型 = 可选在线能力</b>：仅做排班前登记解析与周期分析建议，需人工确认、不直接修改排班。</li>'
          '<li><b>预设口径</b>：双周主排班为 0 预设违规的干净基线；月度排班（考勤 / 绩效口径）保留 3 处演示预设违规点。</li>'
          '</ul></div>')
@@ -5231,10 +5297,13 @@ def show_help_dialog():
          '<tr><td><b>P 班</b></td><td>P = PM（下午开始的晚班）</td><td>16:00–24:00</td><td>小夜班、晚班</td></tr>'
          '<tr><td><b>N 班</b></td><td>N = Night（夜班）</td><td>24:00–次日 8:00</td><td>大夜班</td></tr>'
          '</table>'
-         '<div style="color:var(--text-2);font-size:12.8px;line-height:1.75;">医生值班概念说明（与护理 APN 不是同一体系，仅排在同一张表上）：</div>'
+         '<div style="color:var(--text-2);font-size:12.8px;line-height:1.75;">医生班种结构（均为在班制，不值 24 小时；排班格子 = 班种 + 层级，如「病房白班·一线」「急诊夜班·二线」）：</div>'
          '<ul class="help-list">'
-         '<li><b>一线值班</b>：住院医师值班，24 小时在院，处理病房日常事务；遇到处理不了的疑难问题，呼叫二线。</li>'
-         '<li><b>二线值班</b>：主治及以上医师的备班，不住院（或在家听班），一线不定时随叫随到，同时承担会诊、急危重抢救决策。</li>'
+         '<li><b>病房白班</b>：负责病房日常诊疗、收治出院、跑会诊（一线执行）；二线守病房、审核会诊意见、处置突发。</li>'
+         '<li><b>病房夜班</b>：负责病房夜间事务（一线在班 + 二线听班）。</li>'
+         '<li><b>急诊夜班</b>：负责急诊收治与急诊手术（一线 + 二线；急诊夜班二线须主治及以上且具备急诊手术能力）。</li>'
+         '<li><b>层级</b>：一线由住院医师执行；二线为主治及以上（听班制随叫随到）。孙晓萌不单独值病房夜班/急诊夜班一线，须有二线听班；夜班后强制休覆盖病房夜班、急诊夜班两种。</li>'
+         '<li><b>普通会诊登记</b>：白班时段（08:00–16:00）内其他科室发起的普通会诊，在「绩效分配」页登记后系统自动归属当日「病房白班·一线」名下，按次数×1.5 计入医生工作量（会诊分），审核人办理并留痕。</li>'
          '</ul></div>')
     try:
         _hd = leave.recommended_leave_date()
@@ -5266,25 +5335,25 @@ def show_help_dialog():
          '</ul></div>')
     html('<div class="help-card"><div class="help-h">八、排班与替班规则口径</div>'
          '<div class="help-sub">月度排班（规则配置与手动改班）</div><ul class="help-list">'
-         '<li><b>规则 1 落地口径</b>：每个护理组每天（A/P/N 合计）至少 1 名 N2 及以上护士在岗；N0 护士值 N 班当晚必须有同组 N2 及以上护士同上 N 班带教。医生规则：一组手术日周一/三/五、二组周二/四；高年资固定门诊放非手术日；孙晓萌一线班需主治及以上二线搭班；赵子豪可单独一线；夜班后次日休；连续夜班上限与周工时上限对医护均校验（原「每班均需 N2+」在 5 名 N2+、每周 5 天工作制下不可行，故采用可落地口径）。</li>'
+         '<li><b>规则 1 落地口径</b>：每个护理组每天（A/P/N 合计）至少 1 名 N2 及以上护士在岗；N0 护士值 N 班当晚必须有同组 N2 及以上护士同上 N 班带教。医生规则：一组手术日周一/三/五、二组周二/四；高年资固定门诊放非手术日；孙晓萌不单独值病房夜班/急诊夜班一线（须有二线听班）；赵子豪可单独值夜班一线；夜班后次日休覆盖病房夜班、急诊夜班；连续夜班上限与周工时上限对医护均校验（原「每班均需 N2+」在 5 名 N2+、每周 5 天工作制下不可行，故采用可落地口径）。</li>'
          '<li><b>规则配置生效</b>：保存后上方违规清单与实时校验立即按新参数计算（例如把连续夜班上限调到 3，杨柳的预设违规消失；调低到 1 会暴露更多连续夜班）。点击「重新生成下月草稿」后按新参数重新校验；预设 3 个演示点（杨柳连续夜班、徐丽丽 N0 单独夜班、郑凯文手术/门诊冲突）仍固定注入，用于演示规则开关效果。</li>'
          '<li><b>违规与强制</b>：红色「未处理」违规需处理；点击「定位修改」将在下方编辑区默认选中该人员与该日期。已填写理由强制保留的违规显示为橙色「已强制」，不再计入未处理。当前为草稿时，发布后未处理的违规仍会保留标红，不会阻断发布。</li>'
-         '<li><b>演示提示</b>：① 修正违规——选中杨柳 17 日改 A/P（或将徐丽丽 9 日改 A/P、郑凯文冲突日改「手术日」或「门诊日」）可消除对应违规；② 强制排班——把杨柳 20 日「休」改为「N」会产生「连续夜班超限」，此时下方出现黄字警告与强制理由输入框，填写理由后点「强制排班」即可生效并在表格中显示橙色「已强制」。合法新班次按角色给出：医生=手术日/门诊日/一线/二线/休；护士=A/P/N/休；医助=跟台/跟诊/休。</li>'
-         '<li><b>表格显示</b>：医生显示 手术日/门诊日/一线/二线/休；护士显示 A/P/N/休（吴雅芳机动，少量 N）；医助显示 跟台/跟诊/休。</li>'
+         '<li><b>演示提示</b>：① 修正违规——选中杨柳 17 日改 A/P（或将徐丽丽 9 日改 A/P、郑凯文冲突日改「手术日」或「门诊日」）可消除对应违规；② 强制排班——把杨柳 20 日「休」改为「N」会产生「连续夜班超限」，此时下方出现黄字警告与强制理由输入框，填写理由后点「强制排班」即可生效并在表格中显示橙色「已强制」。合法新班次按角色给出：医生=手术日/门诊日/教学/病房白班·一线/病房白班·二线/病房夜班·一线/病房夜班·二线/急诊夜班·一线/急诊夜班·二线/休；护士=A/P/N/休；医助=跟台/跟诊/休。</li>'
+         '<li><b>表格显示</b>：医生显示 手术日/门诊日/教学/病房白班·一线/病房白班·二线/病房夜班·一线/病房夜班·二线/急诊夜班·一线/急诊夜班·二线/休；护士显示 A/P/N/休（吴雅芳机动，少量 N）；医助显示 跟台/跟诊/休。</li>'
          '</ul>'
          '<div class="help-sub" style="margin-top:8px;">两层周期排班（固定班层 + 周期排班层）</div><ul class="help-list">'
          '<li><b>演示目标月与预置</b>：默认演示目标月为下下自然月（当前为 2 月）；预置李婷 2 月 10–12 日已批准年假、陈志远 2 月 20 日外出开会；王建国支援中整月不可排班。</li>'
          '<li><b>可用性日历</b>：图例 可=可排班；假=已批准休假；外=公务外出；长=长期状态；援=支援中；登=排班前登记；离=离职（鼠标悬停查看原因）。不可用日期在任何生成步骤中均强制为「休」，不参与排班。</li>'
          '<li><b>固定班模板与预约</b>：固定班模板一次设定长期生效、默认延续上月；人员或分组变动时在「排班设置」调整，新增/删除均留痕。手术日空档的预约手术台数仅作手术预约信息，不改变排班。</li>'
          '<li><b>固定班层 · 教学活动</b>：预置「教学查房」（每周三下午 16:00，陈志远主持，全体住院医参加，1.0 课时）与「小讲课」（每周五晨会 15 分钟，轮流主讲，0.5 课时）；审核人可在第 2 步排班设置维护（新增/删除教学活动模板，长期生效并留痕）。生成排班时与门诊班/手术日一起套入，参加/主持人员当日格显示「教学」（蓝青色样式，与手术日/门诊区分）；系统自动做与手术日互斥校验：参加人员所在医疗组当日下午/当日有手术日安排或本人原为手术日时，提示「教学冲突」；不可排班人员不排教学并提示。小讲课由主治及以上在岗医师按周轮流主讲。</li>'
-         '<li><b>周期排班层</b>：在固定班空档按周轮换排一线/二线；孙晓萌一线班须主治及以上二线搭班；夜班后强制休 24 小时（次日休）；连续夜班上限 2 个；周工时上限 50 小时；每人每周夜班数尽量均衡（默认开启，可在规则配置调整）；医助跟随所属医疗组：手术日「跟台」、门诊日「跟诊」。</li>'
+         '<li><b>周期排班层</b>：在固定班空档按周轮换排医生班种（病房白班/病房夜班/急诊夜班 × 一线/二线，一线住院医执行、二线主治及以上；急诊夜班二线须具备急诊手术能力；孙晓萌不单独值病房夜班/急诊夜班一线，须有二线听班）；夜班后强制休 24 小时（次日休）覆盖病房夜班、急诊夜班；连续夜班上限 2 个；周工时上限 50 小时；每人每周夜班数尽量均衡（默认开启，可在规则配置调整）；医助跟随所属医疗组：手术日「跟台」、门诊日「跟诊」。</li>'
          '<li><b>预设演示违规</b>：① 杨柳 17–19 日连续 N 班 3 个；② 徐丽丽（N0）9 日单独 N 班无同组 N2+ 带教；③ 郑凯文 2/3 手术日与门诊日冲突（副主任医师首次重叠）。点选月视图格子可选中人员与日期改班（灰显格为不可用时段，已注明原因，不可排班）；也可用下拉选择或点击违规『点击定位』。已发布月份的临时公务外出 / 长期状态仍可登记并触发调班，其余可用性变更请走请休假 / 替班流程。</li>'
          '</ul>'
          '<div class="help-sub" style="margin-top:8px;">双周排班（主排班，14 天滚动周期）</div><ul class="help-list">'
          '<li><b>生成与提交</b>：草稿或已驳回状态可提交审核；待审核 / 已发布周期不可重复提交。提交后须科主任（医生排班）与护士长（护理排班）双签确认，才生成正式排班表；门诊已随草稿提前 2 周锁定；手术 / 跟台按周确认后生效。</li>'
          '<li><b>手术 / 跟台分周确认</b>：科主任按周确认手术日程；第 1 周手术可在第 1 周开始前 7 天起确认，第 2 周手术在第 2 周开始前 7 天（即周期开始日）起确认。</li>'
          '<li><b>事前登记与校验</b>：生成 / 重新生成草稿时由排班智能体自动规避事前登记；当前校验 0 为通过，双周基线不含预设演示违规；草稿 / 待审核预览尚未成为正式排班表（须科主任、护士长双签后生效）。</li>'
-         '<li><b>表格显示</b>：双周排班表（14 天，周一至周日）医生显示 手术日/门诊日/一线/二线/休；护士显示 A/P/N/休；医助显示 跟台/跟诊/休；支援中人员不参与排班；若人员当日在其他护理组替班，单元格下方标注实际工作护理组；表格可横向滚动，左侧人员列固定。</li><li><b>表格图例</b>：橙色虚线「待确认」= 手术 / 跟台（待科主任按周确认）；深色 = 门诊整期锁定（随草稿提前 2 周排好）；悬停单元格可查看班次与确认状态。</li>'
+         '<li><b>表格显示</b>：双周排班表（14 天，周一至周日）医生显示 手术日/门诊日/教学/病房白班·一线/病房白班·二线/病房夜班·一线/病房夜班·二线/急诊夜班·一线/急诊夜班·二线/休；护士显示 A/P/N/休；医助显示 跟台/跟诊/休；支援中人员不参与排班；若人员当日在其他护理组替班，单元格下方标注实际工作护理组；表格可横向滚动，左侧人员列固定。</li><li><b>表格图例</b>：橙色虚线「待确认」= 手术 / 跟台（待科主任按周确认）；深色 = 门诊整期锁定（随草稿提前 2 周排好）；悬停单元格可查看班次与确认状态。</li>'
          '</ul>'
          '<div class="help-sub" style="margin-top:8px;">替班缺口与推荐</div><ul class="help-list">'
          '<li><b>推荐口径</b>：当日已排休 + 同类别 + 同层级或更高（当前默认 N2 及以上护理，规则配置可调）+ 本周夜班未超上限（当前默认 3 个，规则配置可调）。</li>'
@@ -5295,7 +5364,7 @@ def show_help_dialog():
          '<div class="help-sub">考勤判定</div><ul class="help-list">'
          '<li><b>判定四类</b>：正常（绿）、迟到 / 早退（超阈值方计，扣 2 分）、漏打卡（扣 3 分）、非排班不计 / 无需打卡（灰色，不计异常与扣分）；上班迟到阈值与下班早退阈值默认 15 分钟，可在「智能排班 · 月度排班 · 规则配置」调整，保存后当月考勤自动重算。支援中人员、已批准休假覆盖日期显示「无需打卡」；休息日 / 无排班显示「非排班不计」。</li>'
          '<li><b>扣分口径</b>：迟到 / 早退每次扣 2 分（超出阈值方计）；漏打卡每次扣 3 分；人工核销或补卡审批通过后扣分取消；驳回则维持原扣分。灰色记录为「非排班不计」或「无需打卡」，不计入异常与扣分。</li>'
-         '<li><b>模拟打卡</b>：模拟写入一条打卡记录并即时按当前阈值判定；下班时间早于班次开始按次日处理（如 P 班 16:19 → 次日 00:05、N / 一线班 23:50 → 次日 08:05）；留空一项可模拟漏打卡；模拟打卡与异常核销、补卡审批、调休额度调整由审核人办理。</li><li><b>打卡台账上传（Word / Excel / PDF）</b>：仅审核人（科主任 / 护士长）可上传 .docx / .xlsx / .pdf 打卡台账；表头需包含 姓名 / 日期 / 上班打卡 / 下班打卡；日期支持 YYYY-MM-DD、YYYY/M/D、YYYY.M.D，时间 HH:MM（可留空模拟漏打卡）；姓名须与系统人员全称一致；导入后按当前阈值即时判定、生成/同步考勤异常并留痕，无效行跳过并列出原因。</li>'
+         '<li><b>模拟打卡</b>：模拟写入一条打卡记录并即时按当前阈值判定；下班时间早于班次开始按次日处理（如 P 班 16:19 → 次日 00:05、N / 夜班 23:50 → 次日 08:05）；留空一项可模拟漏打卡；模拟打卡与异常核销、补卡审批、调休额度调整由审核人办理。</li><li><b>打卡台账上传（Word / Excel / PDF）</b>：仅审核人（科主任 / 护士长）可上传 .docx / .xlsx / .pdf 打卡台账；表头需包含 姓名 / 日期 / 上班打卡 / 下班打卡；日期支持 YYYY-MM-DD、YYYY/M/D、YYYY.M.D，时间 HH:MM（可留空模拟漏打卡）；姓名须与系统人员全称一致；导入后按当前阈值即时判定、生成/同步考勤异常并留痕，无效行跳过并列出原因。</li>'
          '<li><b>统计口径</b>：出勤班次 = 本月排班非休班次数；夜班工时 = 护士 N 班、医生一线 / 二线 × 8h；加班工时 = 按周一至周日统计，每人每周工时超过 40h 的部分累计（每班 8h）；调休额度 = 加班工时 ÷ 8 换算为天（再加人工调整）。支援中人员显示「支援中」，不参与签到异常统计。吴雅芳（机动）每周 6 班 = 48h（≤周工时上限 50h），用于展示加班 → 调休换算。</li>'
          '</ul>'
          '<div class="help-sub" style="margin-top:8px;">绩效分配</div><ul class="help-list">'
@@ -5326,7 +5395,7 @@ def show_help_dialog():
     html('<div class="help-card"><div class="help-h">十二、人员档案、排班前登记与通用口径</div><ul class="help-list">'
          '<li><b>假种与额度</b>：完整假种：年假（按工龄自动算）、病假、事假、婚假（一次性 N 天，默认 15 天，规则配置页可按属地政策调整）、产假/陪产假、育儿假（3 周岁以下子女，每孩每年 10 天，参数可调，默认按 1 名子女计）、学习假；调休额度按考勤加班换算（另在考勤页调整）。额度口径：' + esc(leave.quota_formula_text(rules.get_config())) + '；额度支持人工修正（必填理由、全程留痕）。</li>'
          '<li><b>人员档案</b>：新增与修改由审核人办理；年假额度按入职日期对应的工龄自动计算；新增人员参与后续排班草稿生成（未匹配到固定模板时默认排休，医助按跟随规则自动排班）。带教资格：默认主治及以上医师具备规培带教资格，档案列表与详情卡中标注；教学分计入医生绩效工作量（带教规培学员数×2.0 + 授课课时×1.5，仅具备带教资格者计入）。</li>'
-         '<li><b>排班前登记</b>：排班前登记不可排班事项；排班智能体在生成草稿时自动规避并重排（将对应日期置休并重排二线搭班、医助跟随与 N2+ 覆盖）。预检为保守结构性判断：N2+ 每日覆盖缺口与孙晓萌一线二线搭班缺口；生成草稿时内置规则引擎还会执行完整校验与自动重排；可在页面下方「DeepSeek 智能分析」获取进一步协调建议（仅为建议，需人工确认）。</li>'
+         '<li><b>排班前登记</b>：排班前登记不可排班事项；排班智能体在生成草稿时自动规避并重排（将对应日期置休并重排夜班二线听班、医助跟随与 N2+ 覆盖）。预检为保守结构性判断：N2+ 每日覆盖缺口与孙晓萌夜班一线二线听班缺口；生成草稿时内置规则引擎还会执行完整校验与自动重排；可在页面下方「DeepSeek 智能分析」获取进一步协调建议（仅为建议，需人工确认）。</li>'
          '<li><b>DeepSeek 智能能力</b>：自然语言登记解析结果仅为建议，需人工确认 / 点击「确认写入登记」后逐条写入并留痕；周期分析将本周期事前登记、排班草稿与规则参数发送至 DeepSeek 生成人力风险与协调建议，结果仅作参考、需人工判断，不会直接修改排班或登记。未配置 API Key 时仍可使用手动登记与内置规则引擎预检。</li>'
          '<li><b>操作留痕</b>：所有关键操作（含强制排班理由、人工调整、审批意见等）均记录在「操作留痕」页，可按模块、操作人、是否强制筛选与关键字搜索；「是否强制」= 是 的记录（强制排班 / 强制调班 / 强制替班）在「理由」列展示填写理由。</li>'
          '</ul></div>')

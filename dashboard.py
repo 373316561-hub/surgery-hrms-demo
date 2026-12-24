@@ -30,7 +30,7 @@ def dashboard_data():
     # 今日出勤（按本月排班）
     today_work = [r for r in rows if r["work_date"] == today and r["shift"] != "休"]
     today_work = [r for r in today_work if p_by_id.get(r["person_id"], {}).get("status") == "在岗"]
-    today_night = len([r for r in today_work if r["shift"] in ("N", "一线", "二线")])
+    today_night = len([r for r in today_work if r["shift"] in ({"N"} | set(rules.NIGHT_STATES.get("医生") or set()) | {"一线", "二线"})])
 
     pending_gaps = leave.list_gaps(status="待替班")
 
@@ -48,10 +48,10 @@ def dashboard_data():
         for ds in dates:
             r = lk.get((p["id"], ds))
             sh = r["shift"] if r else "休"
-            if sh == "二线":
+            if sh in ("病房夜班·二线", "急诊夜班·二线", "二线"):
                 kind = "second"
                 night_count += 1
-            elif sh in ("一线", "N"):
+            elif sh in ("病房夜班·一线", "急诊夜班·一线", "一线", "N"):
                 kind = "night"
                 night_count += 1
             elif sh == "休":

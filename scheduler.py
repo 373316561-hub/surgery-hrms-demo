@@ -24,11 +24,11 @@ CYCLE_PATTERNS = {
 # 医生按星期（周一..周日）固定模板
 DOCTOR_PATTERNS = {
     "陈志远": ["门诊日", "休", "门诊日", "休", "休", "休", "休"],
-    "郑凯文": ["手术日", "门诊日", "手术日", "休", "手术日", "二线", "休"],
-    "赵子豪": ["一线", "休", "一线", "休", "手术日", "一线", "休"],
-    "刘慧敏": ["门诊日", "二线", "休", "手术日", "门诊日", "休", "休"],
-    "宋佳音": ["休", "手术日", "门诊日", "二线", "休", "休", "一线"],
-    "孙晓萌": ["休", "一线", "休", "一线", "休", "一线", "休"],
+    "郑凯文": ["手术日", "门诊日", "手术日", "休", "手术日", "急诊夜班·二线", "休"],
+    "赵子豪": ["病房白班·一线", "休", "病房白班·一线", "休", "手术日", "病房白班·一线", "病房白班·一线"],
+    "刘慧敏": ["门诊日", "病房夜班·二线", "休", "手术日", "门诊日", "病房白班·二线", "休"],
+    "宋佳音": ["病房白班·二线", "手术日", "门诊日", "急诊夜班·二线", "休", "休", "病房白班·二线"],
+    "孙晓萌": ["休", "病房夜班·一线", "休", "急诊夜班·一线", "休", "急诊夜班·一线", "休"],
 }
 
 # 3 处预设违规的固定注入位置（独立于月份长度和起始星期）
@@ -600,14 +600,17 @@ def remove_person_and_repair(conn, month, person_id, operator, reason_text="退�
                 continue
             for ds in dates:
                 row = lookup.get((p["id"], ds))
-                if row is None or row["shift"] != "一线":
+                if row is None or row["shift"] not in ("病房夜班·一线", "急诊夜班·一线"):
                     continue
+                need_second = "病房夜班·二线" if row["shift"] == "病房夜班·一线" else "急诊夜班·二线"
                 has_second = False
                 for r in rows:
-                    if r["work_date"] != ds or r["shift"] != "二线":
+                    if r["work_date"] != ds or r["shift"] != need_second:
                         continue
                     p2 = next((x for x in persons if x["id"] == r["person_id"]), None)
                     if p2 is not None and p2["category"] == "医生" and p2["status"] == "在岗" and rules.title_rank(p2["title"]) >= 2:
+                        if need_second == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p2):
+                            continue
                         has_second = True
                         break
                 if has_second:
@@ -619,6 +622,8 @@ def remove_person_and_repair(conn, month, person_id, operator, reason_text="退�
                     if cand["id"] in (person_id, p["id"]):
                         continue
                     if rules.title_rank(cand["title"]) < 2:
+                        continue
+                    if need_second == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(cand):
                         continue
                     crow = lookup.get((cand["id"], ds))
                     if crow is None or crow["shift"] != "休":
@@ -641,12 +646,12 @@ def remove_person_and_repair(conn, month, person_id, operator, reason_text="退�
                     chosen = (cand, crow, rest_next, idx)
                     break
                 if chosen is None:
-                    changes.append("提示：%s %s 一线班未能自动补到二线搭班，请人工处理" % (p["name"], rules.fmt_md(ds)))
+                    changes.append("提示：%s %s %s班未能自动补到二线听班，请人工处理" % (p["name"], rules.fmt_md(ds), row["shift"]))
                     continue
                 cand, crow, rest_next, idx = chosen
-                crow["shift"] = "二线"
-                conn.execute("UPDATE schedule_rows SET shift='二线' WHERE month=? AND person_id=? AND work_date=?", (month, cand["id"], ds))
-                changes.append("%s %s 休→二线（补位 %s 一线班的二线搭班）" % (cand["name"], rules.fmt_md(ds), p["name"]))
+                crow["shift"] = need_second
+                conn.execute("UPDATE schedule_rows SET shift=? WHERE month=? AND person_id=? AND work_date=?", (need_second, month, cand["id"], ds))
+                changes.append("%s %s 休→%s（补位 %s %s班的二线听班）" % (cand["name"], rules.fmt_md(ds), need_second, p["name"], row["shift"]))
                 if rest_next:
                     nds = dates[idx + 1]
                     nrow = lookup[(cand["id"], nds)]

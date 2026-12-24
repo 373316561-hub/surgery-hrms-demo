@@ -24,6 +24,7 @@ FORMULA_TEXT = (
     "门诊量、护理工时、夜班数、跟台/跟诊次数由该月排班自动计算；考勤扣分来自考勤异常（核销/补卡通过后取消）。"
     "教学分（医生）= 带教规培学员数×2.0 + 授课课时×1.5，计入医生工作量分；"
     "仅主治及以上医师具备规培带教资格（档案中标注，带教规培学员数取档案发展记录，授课课时按当月教学活动主讲/主持场次×每次课时）。"
+    "普通会诊分（医生）= 当日「病房白班·一线」名下登记的普通会诊次数×1.5（白班时段内其他科室发起的普通会诊，计入医生工作量分）。"
 )
 CATEGORY_ORDER = {"医生": 0, "护士": 1, "医助": 2}
 
@@ -105,6 +106,82 @@ def teaching_metrics(person, month, sessions=None):
             "teaching_hours": hours, "teaching_score": score}
 
 
+def white_day_first_line_doctor(work_date):
+    """返回某日「病房白班·一线」排班医生（当日白班时段一线执行者）。"""
+    month = str(work_date)[:7]
+    try:
+        rows = sch.get_month_rows(month)
+    except Exception:
+        rows = []
+    for r in rows:
+        if r["work_date"] == work_date and r["shift"] == "病房白班·一线":
+            p = db.get_person(r["person_id"])
+            if p is not None and p.get("status") == "在岗":
+                return p
+    return None
+
+
+def list_consults(month=None, limit=50):
+    sql = "SELECT * FROM consult_registrations WHERE 1=1"
+    args = []
+    if month:
+        sql += " AND month=?"
+        args.append(month)
+    sql += " ORDER BY id DESC"
+    if limit:
+        sql += " LIMIT %d" % int(limit)
+    with db.db() as conn:
+        return db.rows_to_dicts(conn.execute(sql, args).fetchall())
+
+
+def register_consult(work_date, consult_time, requesting_dept, patient_name, note, operator):
+    """登记白班时段内其他科室发起的普通会诊：自动归属当日「病房白班·一线」名下并计入工作量。"""
+    if operator not in ("科主任", "护士长"):
+        return {"ok": False, "msg": "普通会诊登记由审核人（科主任 / 护士长）办理。"}
+    try:
+        wd = db.parse_date(work_date).isoformat()
+    except Exception:
+        return {"ok": False, "msg": "会诊日期格式无效。"}
+    t = (consult_time or "").strip()
+    m = None
+    import re as _re
+    mm = _re.match(r"^(\d{1,2})[:：](\d{2})$", t)
+    if not mm:
+        return {"ok": False, "msg": "会诊时间格式须为 HH:MM（白班时段 08:00–16:00）。"}
+    hh, mi = int(mm.group(1)), int(mm.group(2))
+    if hh > 23 or mi > 59 or hh * 60 + mi < 480 or hh * 60 + mi > 960:
+        return {"ok": False, "msg": "普通会诊须在白班时段内（08:00–16:00）。"}
+    t_norm = "%02d:%02d" % (hh, mi)
+    dept = (requesting_dept or "").strip()
+    if not dept:
+        return {"ok": False, "msg": "请填写发起科室。"}
+    patient = (patient_name or "").strip()
+    note_txt = (note or "").strip()
+    doc = white_day_first_line_doctor(wd)
+    if doc is None:
+        return {"ok": False, "msg": "当日（%s）未排「病房白班·一线」，无法登记普通会诊。" % wd}
+    month = wd[:7]
+    now = db.now_str()
+    with db.db() as conn:
+        cur = conn.execute(
+            "INSERT INTO consult_registrations (month, work_date, consult_time, requesting_dept, patient_name, consult_type, doctor_id, doctor_name, shift_name, note, operator, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (month, wd, t_norm, dept, patient, "普通会诊", doc["id"], doc["name"], "病房白班·一线", note_txt, operator, now))
+        rid = cur.lastrowid
+        db.add_log(operator, "绩效", "登记普通会诊",
+                   target="%s %s · %s（病房白班·一线）" % (wd, t_norm, doc["name"]),
+                   new_value="普通会诊 1 次（归属 %s）" % doc["name"],
+                   detail="发起科室：%s；患者/床位：%s；备注：%s；计入工作量（生成/重新汇总绩效时计入会诊分）" % (
+                       dept, patient or "—", note_txt or "—"), conn=conn)
+    return {"ok": True, "id": rid, "doctor_id": doc["id"], "doctor_name": doc["name"], "work_date": wd, "consult_time": t_norm}
+
+
+def consult_count_for(doctor_id, month):
+    with db.db() as conn:
+        r = conn.execute("SELECT COUNT(*) FROM consult_registrations WHERE doctor_id=? AND month=?", (doctor_id, month)).fetchone()
+        return int(r[0] or 0) if r is not None else 0
+
+
 def compute_metrics(person, month, rows, ex_list, teaching_sessions=None):
     cat = person["category"]
     pid = person["id"]
@@ -127,8 +204,14 @@ def compute_metrics(person, month, rows, ex_list, teaching_sessions=None):
             tm = {"teaching_qualified": rules.has_teaching_qualification(person), "teaching_trainees": 0,
                   "teaching_sessions": 0, "teaching_hours": 0.0, "teaching_score": 0.0}
         m.update(tm)
+        try:
+            _cc = consult_count_for(pid, month)
+        except Exception:
+            _cc = 0
+        m["consult_count"] = _cc
+        m["consult_score"] = round(_cc * 1.5, 2)
         score = (m["surgery_count"] * 2.0 + clinic_visits * 0.1 + m["managed_beds"] * 1.5 + m["medical_records"] * 0.5
-                 + float(tm.get("teaching_score") or 0.0))
+                 + float(tm.get("teaching_score") or 0.0) + m["consult_score"])
     elif cat == "护士":
         work = [r for r in my_rows if r["shift"] != "休"]
         nights = [r for r in work if r["shift"] == "N"]
@@ -375,6 +458,8 @@ def export_csv(month):
             "带教规培学员数": m.get("teaching_trainees", ""),
             "授课课时": m.get("teaching_hours", ""),
             "教学分": m.get("teaching_score", ""),
+            "普通会诊次数": m.get("consult_count", ""),
+            "会诊分": m.get("consult_score", ""),
             "工作量分": r["workload_score"],
             "岗位均值": r["role_mean"],
             "质量加减分": r["quality_score"],
@@ -388,7 +473,7 @@ def export_csv(month):
         })
     cols = ["月份", "姓名", "类别", "职称", "护士层级", "状态", "手术台次", "门诊量(人次)", "管床数", "病历数",
             "护理工时(h)", "夜班数", "质控分", "跟台次数", "跟诊次数", "带教资格", "带教规培学员数", "授课课时", "教学分",
-            "工作量分", "岗位均值", "质量加减分",
+            "普通会诊次数", "会诊分", "工作量分", "岗位均值", "质量加减分",
             "考勤扣分", "自动系数", "最终系数", "是否人工调整", "调整理由", "支援补贴(元/月)", "说明"]
     df = pd.DataFrame(out_rows, columns=cols)
     return df.to_csv(index=False).encode("utf-8-sig")

@@ -40,7 +40,7 @@ RULE_LABELS = {
     "rest_after_night": "夜班后强制休息（次日休）",
     "n2_daily_coverage": "N2+ 每日覆盖（每组每天至少 1 名 N2+ 在岗）",
     "n0_night_needs_n2": "N0 夜班需同组 N2+ 带教",
-    "sun_needs_second_line": "孙晓萌一线班需二线搭班",
+    "sun_needs_second_line": "孙晓萌不单独值病房夜班/急诊夜班一线（须有二线听班）",
     "surgery_clinic_mutex": "手术日/门诊日互斥",
     "assistant_follow": "医助跟随规则（组内主治及以上手术/门诊）",
     "support_excluded": "支援中不排班",
@@ -62,10 +62,16 @@ SHIFT_WORK_HOURS = 8
 WEEKLY_OVERTIME_THRESHOLD = 40
 
 CONFLICT_SHIFT = "手术日+门诊日"
-DOCTOR_SHIFTS = ["手术日", "门诊日", "教学", "一线", "二线", "休"]
+# v0.46 医生班种结构：班种（病房白班 / 病房夜班 / 急诊夜班）+ 层级（一线 / 二线），均为在班制（不值 24 小时）
+DOCTOR_DAY_DUTY_SHIFTS = ["病房白班·一线", "病房白班·二线"]
+DOCTOR_NIGHT_SHIFTS = ["病房夜班·一线", "病房夜班·二线", "急诊夜班·一线", "急诊夜班·二线"]
+DOCTOR_DUTY_SHIFTS = DOCTOR_DAY_DUTY_SHIFTS + DOCTOR_NIGHT_SHIFTS
+DOCTOR_FIRST_LINE_SHIFTS = ["病房白班·一线", "病房夜班·一线", "急诊夜班·一线"]
+DOCTOR_SECOND_LINE_SHIFTS = ["病房白班·二线", "病房夜班·二线", "急诊夜班·二线"]
+DOCTOR_SHIFTS = ["手术日", "门诊日", "教学"] + DOCTOR_DUTY_SHIFTS + ["休"]
 NURSE_SHIFTS = ["A", "P", "N", "休"]
 ASSISTANT_SHIFTS = ["跟台", "跟诊", "休"]
-NIGHT_STATES = {"护士": {"N"}, "医生": {"一线", "二线"}}
+NIGHT_STATES = {"护士": {"N"}, "医生": set(DOCTOR_NIGHT_SHIFTS)}
 
 LEVEL_ORDER = {"N0": 0, "N1": 1, "N2": 2, "N3": 3, "N4": 4}
 TITLE_ORDER = {"主任医师": 4, "副主任医师": 3, "主治医师": 2, "住院医师": 1,
@@ -78,6 +84,15 @@ def level_rank(level):
 
 def title_rank(title):
     return TITLE_ORDER.get(title or "", 0)
+
+
+def has_emergency_surgery_ability(person):
+    """急诊夜班二线资格：主治及以上在岗医生（普外科医师），默认具备急诊手术能力。"""
+    if not person:
+        return False
+    if (person.get("category") or "") != "医生" or person.get("status") != "在岗":
+        return False
+    return title_rank(person.get("title") or "") >= 2
 
 
 def has_teaching_qualification(person):
@@ -347,25 +362,46 @@ def validate_schedule(month, rows, persons, config, month_str=None, exempt=None)
                 add("n0_night_needs_n2", "N0 夜班无 N2+ 带教", p["id"], [ds], ds,
                     "%s %s 单独值 N 班，%s 当晚无 N2 及以上护士同上 N 班带教" % (p["name"], fmt_md(ds), g))
 
-    # ---- 孙晓萌一线班需二线搭班 ----
+    # ---- 孙晓萌不单独值病房夜班/急诊夜班一线，须有二线听班 ----
     if config.get("sun_needs_second_line", True):
         for p in persons:
             if not p.get("needs_backup") or p["status"] != "在岗":
                 continue
             for ds in date_strs:
-                if state_of(p["id"], ds) != "一线":
+                st = state_of(p["id"], ds)
+                if st not in ("病房夜班·一线", "急诊夜班·一线"):
                     continue
+                need_second = "病房夜班·二线" if st == "病房夜班·一线" else "急诊夜班·二线"
                 has_second = False
                 for r in rows:
-                    if r["work_date"] != ds or r["shift"] != "二线":
+                    if r["work_date"] != ds or r["shift"] != need_second:
                         continue
                     p2 = person_by_id.get(r["person_id"])
                     if p2 is not None and p2["category"] == "医生" and p2["status"] == "在岗" and title_rank(p2.get("title")) >= 2:
                         has_second = True
                         break
                 if not has_second:
-                    add("sun_needs_second_line", "一线班无二线搭班", p["id"], [ds], ds,
-                        "%s %s 排一线班，当日无主治及以上二线班搭班" % (p["name"], fmt_md(ds)))
+                    add("sun_needs_second_line", "夜班一线无二线听班", p["id"], [ds], ds,
+                        "%s %s 排「%s」，当日无「%s」听班（不单独值夜班一线）" % (p["name"], fmt_md(ds), st, need_second))
+
+    # ---- 医生班种层级资格（一线住院医执行；二线主治及以上；急诊夜班二线须具备急诊手术能力） ----
+    for r in rows:
+        sh = r.get("shift") or ""
+        if sh not in DOCTOR_FIRST_LINE_SHIFTS and sh not in DOCTOR_SECOND_LINE_SHIFTS:
+            continue
+        p = person_by_id.get(r.get("person_id"))
+        if p is None or p.get("category") != "医生" or p.get("status") != "在岗":
+            continue
+        ds = r["work_date"]
+        if sh in DOCTOR_FIRST_LINE_SHIFTS and (p.get("title") or "") != "住院医师":
+            add("doctor_first_line_qualification", "一线班资格不符", p["id"], [ds], ds,
+                "%s %s 排「%s」：一线班由住院医师执行（现职称 %s）" % (p["name"], fmt_md(ds), sh, p.get("title") or "—"))
+        if sh in DOCTOR_SECOND_LINE_SHIFTS and title_rank(p.get("title") or "") < 2:
+            add("doctor_second_line_qualification", "二线班资格不符", p["id"], [ds], ds,
+                "%s %s 排「%s」：二线班须主治及以上（现职称 %s）" % (p["name"], fmt_md(ds), sh, p.get("title") or "—"))
+        if sh == "急诊夜班·二线" and not has_emergency_surgery_ability(p):
+            add("emergency_night_qualification", "急诊夜班二线资格不符", p["id"], [ds], ds,
+                "%s %s 排「急诊夜班·二线」：须主治及以上且具备急诊手术能力" % (p["name"], fmt_md(ds)))
 
     # ---- 手术日/门诊日互斥 ----
     if config.get("surgery_clinic_mutex", True):
