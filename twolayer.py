@@ -4,6 +4,7 @@
 流程：人员可用性确认 → 套入固定班模板 → 手术预约台数登记 → 生成值班草稿（两层）→ 发布后闭环。
 """
 import calendar
+import re
 from datetime import date, timedelta
 
 import db
@@ -458,6 +459,193 @@ def delete_fixed_template(template_id, operator):
     return {"ok": True}
 
 
+def _split_teaching_names(text):
+    return [x.strip() for x in re.split(r"[、,，/\s]+", text or "") if x.strip()]
+
+
+def list_teaching_activities(active_only=True):
+    sql = "SELECT * FROM teaching_activities"
+    if active_only:
+        sql += " WHERE active=1"
+    sql += " ORDER BY weekday, id"
+    with db.db() as conn:
+        return db.rows_to_dicts(conn.execute(sql).fetchall())
+
+
+def add_teaching_activity(data, operator):
+    if operator not in APPROVERS:
+        return {"ok": False, "msg": "仅审核人（科主任 / 护士长）可调整教学活动模板。"}
+    data = data or {}
+    name = (data.get("name") or "").strip()
+    if not name:
+        return {"ok": False, "msg": "请填写教学活动名称。"}
+    half_day = (data.get("half_day") or "下午").strip()
+    if half_day not in ("上午", "下午", "全天"):
+        return {"ok": False, "msg": "时段须为：上午 / 下午 / 全天。"}
+    try:
+        weekday = int(data.get("weekday"))
+        hours = float(data.get("hours") if data.get("hours") not in (None, "") else 1.0)
+    except Exception:
+        return {"ok": False, "msg": "星期或课时无效。"}
+    if weekday < 0 or weekday > 6:
+        return {"ok": False, "msg": "星期须在 0–6。"}
+    if hours <= 0 or hours > 8:
+        return {"ok": False, "msg": "每次课时须在 0–8 之间。"}
+    time_label = (data.get("time_label") or "").strip()
+    host_name = (data.get("host_name") or "").strip()
+    participants = (data.get("participants") or "").strip()
+    note = (data.get("note") or "").strip()
+    with db.db() as conn:
+        dup = conn.execute("SELECT id FROM teaching_activities WHERE active=1 AND name=? AND weekday=? AND half_day=?",
+                           (name, weekday, half_day)).fetchone()
+        if dup is not None:
+            return {"ok": False, "msg": "相同教学活动模板已存在。"}
+        now = db.now_str()
+        cur = conn.execute(
+            "INSERT INTO teaching_activities (name, weekday, half_day, time_label, host_name, participants, hours, note, active, updated_by, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            (name, weekday, half_day, time_label, host_name, participants, hours, note, 1, operator, now, now))
+        tid = cur.lastrowid
+        db.add_log(operator, "排班", "调整教学活动模板", target="教学活动模板",
+                   new_value="新增：%s %s %s %s（主持：%s；参加：%s；%.1f 课时）" % (
+                       name, weekday_label(weekday), half_day, time_label, host_name or "—", participants or "—", hours),
+                   detail="备注：%s" % (note or "无"), conn=conn)
+    return {"ok": True, "id": tid}
+
+
+def delete_teaching_activity(activity_id, operator):
+    if operator not in APPROVERS:
+        return {"ok": False, "msg": "仅审核人（科主任 / 护士长）可调整教学活动模板。"}
+    with db.db() as conn:
+        r = conn.execute("SELECT * FROM teaching_activities WHERE id=?", (activity_id,)).fetchone()
+        if r is None:
+            return {"ok": False, "msg": "教学活动模板不存在。"}
+        t = dict(r)
+        if int(t.get("active") or 0) == 0:
+            return {"ok": False, "msg": "该教学活动模板已停用。"}
+        conn.execute("UPDATE teaching_activities SET active=0, updated_by=?, updated_at=? WHERE id=?",
+                     (operator, db.now_str(), activity_id))
+        db.add_log(operator, "排班", "调整教学活动模板", target="教学活动模板",
+                   new_value="删除：%s %s %s" % (t.get("name") or "", weekday_label(t.get("weekday")), t.get("half_day") or ""),
+                   detail="模板编号 #%d 已停用" % activity_id, conn=conn)
+    return {"ok": True}
+
+
+def teaching_sessions(month, persons=None):
+    """按月展开教学活动：返回每次活动的日期、主讲/主持教师、参加人员与课时。"""
+    persons = persons or db.get_persons()
+    dates = month_dates(month)
+    active = [p for p in persons if p.get("status") == "在岗"]
+    p_by_name = {p["name"]: p for p in active}
+    qualified = [p for p in active if rules.has_teaching_qualification(p)]
+    acts = list_teaching_activities(active_only=True)
+    sessions = []
+    for act in acts:
+        try:
+            wd = int(act.get("weekday") or 0)
+        except Exception:
+            continue
+        occ = [ds for ds in dates if db.parse_date(ds).weekday() == wd]
+        for ds in occ:
+            host = (act.get("host_name") or "").strip()
+            rotating = ("轮流" in host) or (not host and "轮流" in (act.get("participants") or ""))
+            if rotating:
+                if not qualified:
+                    continue
+                week_idx = ((db.parse_date(ds) - date(2024, 1, 1)).days // 7)
+                teachers = [qualified[week_idx % len(qualified)]]
+            else:
+                teachers = [p_by_name[n] for n in _split_teaching_names(host) if n in p_by_name]
+                if not teachers:
+                    continue
+            targets = []
+            seen = set()
+            def _add(p):
+                if p is not None and p["id"] not in seen:
+                    seen.add(p["id"])
+                    targets.append(p)
+            for t in teachers:
+                _add(t)
+            part = (act.get("participants") or "").strip()
+            if "全体住院医" in part:
+                for p in active:
+                    if p.get("category") == "医生" and (p.get("title") or "") == "住院医师":
+                        _add(p)
+            elif "轮流" in part:
+                pass
+            elif "全体医师" in part or "全体医生" in part:
+                for p in active:
+                    if p.get("category") == "医生":
+                        _add(p)
+            elif part:
+                for n in _split_teaching_names(part):
+                    _add(p_by_name.get(n))
+            sessions.append({"activity": act, "work_date": ds, "teachers": teachers,
+                             "persons": targets, "hours": float(act.get("hours") or 1.0)})
+    return sessions
+
+
+def _apply_teaching_to_rows(rows, month, persons, cells, surgery):
+    """固定班层套入教学活动：参加/主持人员当日格显示「教学」；与手术日冲突或不可排班时提示冲突。"""
+    lk = {(r["person_id"], r["work_date"]): r for r in rows}
+    conflicts = []
+    sessions = teaching_sessions(month, persons)
+    for s in sessions:
+        ds = s["work_date"]
+        wd = db.parse_date(ds).weekday()
+        act = s["activity"]
+        for p in s["persons"]:
+            row = lk.get((p["id"], ds))
+            if row is None:
+                continue
+            if (p["id"], ds) in cells:
+                conflicts.append({
+                    "date": ds, "activity": act.get("name") or "", "person_name": p["name"],
+                    "group_name": p.get("group_name") or "", "type": "不可排班",
+                    "message": "教学冲突：%s（%s %s %s）%s 当日不可排班（休假/外出/登记/长期状态），无法参加教学活动" % (
+                        act.get("name") or "", weekday_label(wd), act.get("half_day") or "", act.get("time_label") or "", p["name"]),
+                })
+                continue
+            orig = row.get("shift") or ""
+            group = p.get("group_name") or ""
+            has_surg = (orig == "手术日") or (p.get("category") == "医生" and wd in surgery.get(group, set()))
+            if has_surg:
+                conflicts.append({
+                    "date": ds, "activity": act.get("name") or "", "person_name": p["name"],
+                    "group_name": group, "type": "手术日",
+                    "message": "教学冲突：%s（%s %s %s）与 %s %s 手术日安排冲突（%s）；请协调手术排台或教学参加人员" % (
+                        act.get("name") or "", weekday_label(wd), act.get("half_day") or "", act.get("time_label") or "",
+                        group or "所在医疗组", weekday_label(wd), p["name"]),
+                })
+            row["shift"] = "教学"
+    return conflicts, sessions
+
+
+def _teaching_summary(month, persons):
+    sessions = teaching_sessions(month, persons)
+    by_act = {}
+    for s in sessions:
+        by_act.setdefault(s["activity"]["id"], []).append(s)
+    out = []
+    for act in list_teaching_activities(active_only=True):
+        ss = by_act.get(act["id"], [])
+        if not ss:
+            continue
+        people = []
+        dates = []
+        for s in ss:
+            dates.append(s["work_date"])
+            for p in s["persons"]:
+                if p["name"] not in people:
+                    people.append(p["name"])
+        desc = "%s %s %s %s（主持：%s；参加：%s）" % (
+            act.get("name") or "", weekday_label(act.get("weekday")), act.get("half_day") or "",
+            act.get("time_label") or "", act.get("host_name") or "—", act.get("participants") or "—")
+        out.append({"template_id": act["id"], "desc": desc, "persons": people,
+                    "dates": [ds[5:].replace("-", "/") for ds in dates]})
+    return out
+
+
 def _fixed_templates_for_doctors():
     tmpls = list_fixed_templates(active_only=True)
     clinic = {}
@@ -508,6 +696,9 @@ def _fixed_rows(month, persons):
                 if (p["id"], ds) not in cells:
                     r["shift"] = _doctor_fixed_shift(p, ds, wd, clinic, surgery, state)
             rows.append(r)
+    # 固定班层 · 教学活动（教学查房 / 小讲课）：格子显示「教学」，与手术日互斥校验提示冲突
+    _teach_conflicts, _teach_sessions = _apply_teaching_to_rows(rows, month, pool, cells, surgery)
+    state["teaching_conflicts"] = _teach_conflicts
     # 医助跟随重算
     for ds in dates:
         for r in rows:
@@ -526,7 +717,7 @@ def _fixed_summary(month, persons, tmpls):
     dates = month_dates(month)
     cells = availability_cells(month)
     p_by_id = {p["id"]: p for p in persons}
-    out = {"门诊班": [], "手术日": []}
+    out = {"门诊班": [], "手术日": [], "教学": []}
     for t in tmpls:
         wd = int(t.get("weekday") or 0)
         ds_list = [ds for ds in dates if db.parse_date(ds).weekday() == wd]
@@ -543,6 +734,7 @@ def _fixed_summary(month, persons, tmpls):
             out["手术日"].append({"template_id": t["id"], "desc": "%s %s %s" % (g, weekday_label(wd), t.get("half_day") or ""),
                                 "group_name": g, "persons": docs,
                                 "dates": [ds[5:].replace("-", "/") for ds in ds_list]})
+    out["教学"] = _teaching_summary(month, persons)
     return out
 
 
@@ -558,7 +750,8 @@ def preview_fixed_layer(month):
             hint = "%s %s 手术日与门诊日重叠：按副主任医师及以上首次重叠设为「%s」（演示预设冲突），其余重叠日门诊班优先" % (
                 p["name"] if p else "", rules.fmt_md(r["work_date"]), rules.CONFLICT_SHIFT)
             break
-    return {"fixed_cells": summary, "conflict_hint": hint}
+    return {"fixed_cells": summary, "conflict_hint": hint,
+            "teaching_conflicts": state.get("teaching_conflicts") or []}
 
 
 def _sched_status(month):
@@ -596,7 +789,8 @@ def apply_fixed_layer(month, operator):
                                    for g, lst in summary.items() if lst) or "无", conn=conn)
     _set_state(month, fixed_applied=1, duty_generated=0, step=max(int(st.get("step") or 1), 3),
                fixed_by=operator, fixed_at=now)
-    return {"ok": True, "row_count": len(rows), "fixed_summary": summary, "rows": rows}
+    return {"ok": True, "row_count": len(rows), "fixed_summary": summary, "rows": rows,
+            "teaching_conflicts": state.get("teaching_conflicts") or []}
 
 
 def get_surgery_slots(month):
@@ -950,7 +1144,8 @@ def _generate_rows_core(month, persons, cfg):
 
     fixed_summary = _fixed_summary(month, persons, tmpls)
     info = {"presets": notes, "preset_effective": 3, "fixed_cells": fixed_summary,
-            "unavailable_count": len(cells), "repairs": repairs}
+            "unavailable_count": len(cells), "repairs": repairs,
+            "teaching_conflicts": state.get("teaching_conflicts") or []}
     return rows, notes, info
 
 

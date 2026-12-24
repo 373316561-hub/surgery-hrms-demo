@@ -599,6 +599,21 @@ CREATE TABLE IF NOT EXISTS bw_change_requests (
     reviewed_at TEXT DEFAULT '',
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS teaching_activities (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    name TEXT NOT NULL,
+    weekday INTEGER DEFAULT 0,
+    half_day TEXT DEFAULT '下午',
+    time_label TEXT DEFAULT '',
+    host_name TEXT DEFAULT '',
+    participants TEXT DEFAULT '',
+    hours REAL DEFAULT 1.0,
+    note TEXT DEFAULT '',
+    active INTEGER DEFAULT 1,
+    updated_by TEXT DEFAULT '',
+    created_at TEXT,
+    updated_at TEXT
+);
 CREATE TABLE IF NOT EXISTS surgery_schedule_rows (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     work_date TEXT NOT NULL,
@@ -833,6 +848,20 @@ def _migrate_schema(conn):
             conn.execute("ALTER TABLE training_credits ADD COLUMN project_name TEXT DEFAULT ''")
         if "obtained_date" not in cols:
             conn.execute("ALTER TABLE training_credits ADD COLUMN obtained_date TEXT DEFAULT ''")
+    # v0.44：固定班层教学活动默认模板（一次设定长期生效；已有数据不重复写入）
+    try:
+        cols_t = _table_columns(conn, "teaching_activities")
+        if cols_t is not None:
+            _nt = conn.execute("SELECT COUNT(*) FROM teaching_activities").fetchone()[0]
+            if int(_nt or 0) == 0:
+                _now = now_str()
+                conn.executemany(
+                    "INSERT INTO teaching_activities (name, weekday, half_day, time_label, host_name, participants, hours, note, active, updated_by, created_at, updated_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+                    [("教学查房", 2, "下午", "16:00", "陈志远", "全体住院医", 1.0, "陈志远主持，全体住院医参加", 1, "系统初始化", _now, _now),
+                     ("小讲课", 4, "上午", "晨会 15 分钟", "轮流主讲", "轮流主讲", 0.5, "每周五晨会 15 分钟，轮流主讲", 1, "系统初始化", _now, _now)])
+    except Exception:
+        pass
     # v0.42：双周排班分管提交字段（医生/医助由副主任医师提交；护理由 N3 提交）
     cols = _table_columns(conn, "bw_periods")
     if cols:

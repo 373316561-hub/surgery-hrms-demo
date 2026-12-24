@@ -56,7 +56,7 @@ SHIFT_WORK_HOURS = 8
 WEEKLY_OVERTIME_THRESHOLD = 40
 
 CONFLICT_SHIFT = "手术日+门诊日"
-DOCTOR_SHIFTS = ["手术日", "门诊日", "一线", "二线", "休"]
+DOCTOR_SHIFTS = ["手术日", "门诊日", "教学", "一线", "二线", "休"]
 NURSE_SHIFTS = ["A", "P", "N", "休"]
 ASSISTANT_SHIFTS = ["跟台", "跟诊", "休"]
 NIGHT_STATES = {"护士": {"N"}, "医生": {"一线", "二线"}}
@@ -72,6 +72,15 @@ def level_rank(level):
 
 def title_rank(title):
     return TITLE_ORDER.get(title or "", 0)
+
+
+def has_teaching_qualification(person):
+    """规培带教资格：默认主治及以上医师具备（档案中标注）。"""
+    if not person:
+        return False
+    if (person.get("category") or "") != "医生":
+        return False
+    return title_rank(person.get("title") or "") >= 2
 
 
 def config_to_str(v):

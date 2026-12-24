@@ -233,6 +233,7 @@ table.sched td.cell {min-width:36px; font-weight:600;}
 .cell-night2 {background:#8f2f55; color:#ffd0de;}
 .cell-surgery {background:#3a2716; color:#ffc98a;}
 .cell-clinic {background:#2e2547; color:#d9c6ff;}
+.cell-teaching {background:#1f3340; color:#8fdcff; box-shadow: inset 0 0 0 1px rgba(143,220,255,.28);}
 .cell-conflict {background: linear-gradient(135deg,#ffb35c,#ff6b8b); color:#230d16;}
 .cell-grey {background:#0b0813; color: var(--muted);}
 .cell-viol {background: rgba(255,107,139,.22) !important; color:#ffb3c4 !important; box-shadow: inset 0 0 0 2px #ff6b8b !important;}
@@ -820,6 +821,7 @@ def page_persons():
             "跟随对象": p.get("follow_target") or "—",
             "入职日期": p["hire_date"], "工龄(年)": db.seniority_years(p["hire_date"]),
             "年假额度(天)": db.annual_leave_base(p["hire_date"]),
+            "带教资格": ("具备规培带教资格" if rules.has_teaching_qualification(p) else ("不具备" if p["category"] == "医生" else "—")),
             "状态": p["status"], "备注": p.get("note") or "",
         })
     st.caption("共 %d 人（当前筛选显示 %d 人）。" % (len(persons), len(flist)))
@@ -834,10 +836,12 @@ def page_persons():
         html('<div class="card"><b style="font-size:16px;">%s</b> %s %s'
              '<div style="font-size:13.5px;color:var(--text-2);line-height:1.9;margin-top:6px;">'
              '类别：%s　职称：%s　护士层级：%s<br/>所属组别：%s　跟随对象：%s<br/>'
+             '带教资格：%s<br/>'
              '入职日期：%s（工龄 %d 年）　年假额度：%d 天<br/>状态：%s<br/>备注：%s</div></div>' % (
                  esc(p["name"]), badge(p["category"], "blue"), badge(p["status"], "green" if p["status"] == "在岗" else ("blue" if p["status"] == "支援中" else "grey")),
                  esc(p["category"]), esc(p["title"]), esc(p.get("nurse_level") or "—"),
                  esc(p.get("group_name") or "—"), esc(p.get("follow_target") or "—"),
+                 ("具备规培带教资格（主治及以上）" if rules.has_teaching_qualification(p) else ("不具备规培带教资格" if p["category"] == "医生" else "—")),
                  esc(p["hire_date"]), db.seniority_years(p["hire_date"]), db.annual_leave_base(p["hire_date"]),
                  esc(p["status"]), esc(p.get("note") or "—")))
         if p["status"] == "支援中":
@@ -983,6 +987,9 @@ def schedule_table_html(month, persons, rows, vs, gap_map):
             elif sh == "门诊日":
                 cls = "cell-clinic"
                 text = "门诊"
+            elif sh == "教学":
+                cls = "cell-teaching"
+                text = "教学"
             elif sh == rules.CONFLICT_SHIFT:
                 cls = "cell-conflict"
                 text = "手术+门诊"
@@ -1833,6 +1840,9 @@ def bw_table_html(period_key, persons, rows, gap_map):
             elif sh == "门诊日":
                 cls = "cell-clinic"
                 text = "门诊"
+            elif sh == "教学":
+                cls = "cell-teaching"
+                text = "教学"
             elif sh == rules.CONFLICT_SHIFT:
                 cls = "cell-conflict"
                 text = "手术+门诊"
@@ -2119,7 +2129,7 @@ def render_two_layer_section():
 
     # ================= 第 2 步：固定班套入 =================
     st.divider()
-    st.markdown("### 第2步 固定班套入：门诊班 / 手术日模板")
+    st.markdown("### 第2步 固定班套入：门诊班 / 手术日 / 教学活动模板")
     tmpls = tl.list_fixed_templates(active_only=True)
     if tmpls:
         trows = "".join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
@@ -2167,8 +2177,52 @@ def render_two_layer_section():
                 set_flash("success" if res.get("ok") else "error", "已新增固定班模板并留痕。" if res.get("ok") else (res.get("msg") or "新增失败"))
                 st.rerun()
 
+    st.markdown("**固定班层 · 教学活动模板（一次设定长期生效）**")
+    _teach_acts = tl.list_teaching_activities(active_only=True)
+    if _teach_acts:
+        _ta_rows = "".join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%.1f</td><td>%s</td></tr>' % (
+            esc(a.get("name") or ""), tl.weekday_label(a.get("weekday")), esc(a.get("half_day") or ""),
+            esc(a.get("time_label") or ""), esc(a.get("host_name") or ""), esc(a.get("participants") or ""),
+            float(a.get("hours") or 0), esc(a.get("note") or "")) for a in _teach_acts)
+        html('<table class="simple"><tr><th>教学活动</th><th>星期</th><th>时段</th><th>时间</th><th>主持/主讲</th><th>参加人员</th><th>课时</th><th>备注</th></tr>%s</table>' % _ta_rows)
+        if is_approver():
+            for _a in _teach_acts:
+                _ac1, _ac2 = st.columns([5.2, 1.2])
+                _ac1.caption("%s · %s %s %s · 主持：%s · 参加：%s · %.1f 课时（#%d）" % (
+                    _a.get("name") or "", tl.weekday_label(_a.get("weekday")), _a.get("half_day") or "",
+                    _a.get("time_label") or "", _a.get("host_name") or "—", _a.get("participants") or "—",
+                    float(_a.get("hours") or 0), _a["id"]))
+                if _ac2.button("删除教学活动", key="btn_tl_teach_del_%d" % _a["id"], use_container_width=True):
+                    _res = tl.delete_teaching_activity(_a["id"], op())
+                    set_flash("success" if _res.get("ok") else "error", "已删除教学活动模板并留痕。" if _res.get("ok") else (_res.get("msg") or "删除失败"))
+                    st.rerun()
+    else:
+        st.caption("暂无教学活动模板。")
+    if is_approver():
+        with st.expander("排班设置 · 新增教学活动模板（长期生效，留痕）", expanded=False):
+            _wd_opts_t = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
+            if ss.get("tl_teach_weekday") not in _wd_opts_t:
+                ss.pop("tl_teach_weekday", None)
+            q1, q2, q3, q4 = st.columns([1.5, 1.0, 1.0, 1.3])
+            _t_name = q1.text_input("教学活动名称", key="tl_teach_name", placeholder="例如：教学查房 / 小讲课")
+            _t_wd = q2.selectbox("星期", _wd_opts_t, key="tl_teach_weekday")
+            _t_half = q3.selectbox("时段", ["上午", "下午", "全天"], key="tl_teach_half")
+            _t_time = q4.text_input("时间说明", key="tl_teach_time", placeholder="例如：16:00 / 晨会 15 分钟")
+            r1, r2, r3, r4 = st.columns([1.5, 1.7, 1.0, 1.5])
+            _t_host = r1.text_input("主持 / 主讲", key="tl_teach_host", placeholder="例如：陈志远 / 轮流主讲")
+            _t_part = r2.text_input("参加人员", key="tl_teach_part", placeholder="例如：全体住院医 / 轮流主讲")
+            _t_hours = r3.number_input("每次课时", min_value=0.5, max_value=8.0, value=1.0, step=0.5, key="tl_teach_hours")
+            _t_note = r4.text_input("备注", key="tl_teach_note", placeholder="可选")
+            if st.button("新增教学活动模板", type="primary", key="btn_tl_teach_add"):
+                _res = tl.add_teaching_activity({
+                    "name": _t_name, "weekday": _wd_opts_t.index(_t_wd), "half_day": _t_half,
+                    "time_label": _t_time, "host_name": _t_host, "participants": _t_part,
+                    "hours": _t_hours, "note": _t_note}, op())
+                set_flash("success" if _res.get("ok") else "error", "已新增教学活动模板并留痕。" if _res.get("ok") else (_res.get("msg") or "新增失败"))
+                st.rerun()
+
     def _tl_summary_tables(summary):
-        for kind in ("门诊班", "手术日"):
+        for kind in ("门诊班", "手术日", "教学"):
             lst = summary.get(kind) or []
             if not lst:
                 continue
@@ -2182,13 +2236,18 @@ def render_two_layer_section():
         html('<div class="ok-box">已套入固定班模板（%s · %s）%s</div>' % (
             esc(st_state.get("fixed_by") or ""), esc(st_state.get("fixed_at") or ""),
             "；请进入第3步生成值班草稿。" if not st_state.get("duty_generated") else "；已生成值班草稿。"))
-        _tl_summary_tables(tl.preview_fixed_layer(month).get("fixed_cells") or {})
+        pv = tl.preview_fixed_layer(month)
+        _tl_summary_tables(pv.get("fixed_cells") or {})
+        for _tc in (pv.get("teaching_conflicts") or [])[:16]:
+            html('<div class="warn-box">%s</div>' % esc(_tc.get("message") or ""))
     else:
         pv = tl.preview_fixed_layer(month)
         st.markdown("**固定班套入预览（尚未套入）**")
         _tl_summary_tables(pv.get("fixed_cells") or {})
         if pv.get("conflict_hint"):
             html('<div class="warn-box">%s</div>' % esc(pv["conflict_hint"]))
+        for _tc in (pv.get("teaching_conflicts") or [])[:16]:
+            html('<div class="warn-box">%s</div>' % esc(_tc.get("message") or ""))
     if not published:
         btn_lb = "重新套入固定班模板（覆盖当前草稿并重置值班生成）" if st_state.get("fixed_applied") else "套入固定班模板并确认"
         if st.button(btn_lb, type="primary" if not st_state.get("fixed_applied") else "secondary", key="btn_tl_apply_fixed"):
@@ -2306,8 +2365,9 @@ def render_two_layer_section():
                     row_vals.append(cmap_full[k])
                     row_css.append("color:#9c93ad;background-color:rgba(120,110,140,.12);font-weight:600;")
                 else:
-                    row_vals.append(gmap.get(k, "休"))
-                    row_css.append("")
+                    _gv = gmap.get(k, "休")
+                    row_vals.append(_gv)
+                    row_css.append("background-color:#1f3340;color:#8fdcff;font-weight:700;" if _gv == "教学" else "")
             grid_data.append(row_vals)
             grid_styles.append(row_css)
         grid_df = pd.DataFrame(grid_data, index=[p["name"] for p in p_order], columns=col_labels)
@@ -3573,6 +3633,10 @@ def page_performance():
                 "管床数": _m_int("managed_beds"), "病历数": _m_int("medical_records"),
                 "护理工时(h)": _m_int("nursing_hours"), "夜班数": _m_int("night_count"), "质控分": _m_int("quality_score"),
                 "跟台次数": _m_int("follow_surgery"), "跟诊次数": _m_int("follow_clinic"),
+                "带教资格": ("具备规培带教资格" if m.get("teaching_qualified") else ("不具备" if r["category"] == "医生" else "")),
+                "带教规培学员数": _m_int("teaching_trainees"),
+                "授课课时": ("%.1f" % float(m.get("teaching_hours"))) if m.get("teaching_hours") is not None else "",
+                "教学分": ("%.2f" % float(m.get("teaching_score"))) if m.get("teaching_score") is not None else "",
                 "工作量分": ("%.2f" % float(r["workload_score"] or 0)) if active else "",
                 "岗位均值": ("%.2f" % float(r["role_mean"] or 0)) if active else "",
                 "质量加减分": ("%.1f" % float(r["quality_score"] or 0)) if active else "",
@@ -5195,6 +5259,7 @@ def show_help_dialog():
          '<li><b>演示目标月与预置</b>：默认演示目标月为下下自然月（当前为 2 月）；预置李婷 2 月 10–12 日已批准年假、陈志远 2 月 20 日外出开会；王建国支援中整月不可排班。</li>'
          '<li><b>可用性日历</b>：图例 可=可排班；假=已批准休假；外=公务外出；长=长期状态；援=支援中；登=排班前登记；离=离职（鼠标悬停查看原因）。不可用日期在任何生成步骤中均强制为「休」，不参与排班。</li>'
          '<li><b>固定班模板与预约</b>：固定班模板一次设定长期生效、默认延续上月；人员或分组变动时在「排班设置」调整，新增/删除均留痕。手术日空档的预约手术台数仅作手术预约信息，不改变排班。</li>'
+         '<li><b>固定班层 · 教学活动</b>：预置「教学查房」（每周三下午 16:00，陈志远主持，全体住院医参加，1.0 课时）与「小讲课」（每周五晨会 15 分钟，轮流主讲，0.5 课时）；审核人可在第 2 步排班设置维护（新增/删除教学活动模板，长期生效并留痕）。生成排班时与门诊班/手术日一起套入，参加/主持人员当日格显示「教学」（蓝青色样式，与手术日/门诊区分）；系统自动做与手术日互斥校验：参加人员所在医疗组当日下午/当日有手术日安排或本人原为手术日时，提示「教学冲突」；不可排班人员不排教学并提示。小讲课由主治及以上在岗医师按周轮流主讲。</li>'
          '<li><b>周期排班层</b>：在固定班空档按周轮换排一线/二线；孙晓萌一线班须主治及以上二线搭班；夜班后强制休 24 小时（次日休）；连续夜班上限 2 个；周工时上限 50 小时；每人每周夜班数尽量均衡（默认开启，可在规则配置调整）；医助跟随所属医疗组：手术日「跟台」、门诊日「跟诊」。</li>'
          '<li><b>预设演示违规</b>：① 杨柳 17–19 日连续 N 班 3 个；② 徐丽丽（N0）9 日单独 N 班无同组 N2+ 带教；③ 郑凯文 2/3 手术日与门诊日冲突（副主任医师首次重叠）。点选月视图格子可选中人员与日期改班（灰显格为不可用时段，已注明原因，不可排班）；也可用下拉选择或点击违规『点击定位』。已发布月份的临时公务外出 / 长期状态仍可登记并触发调班，其余可用性变更请走请休假 / 替班流程。</li>'
          '</ul>'
@@ -5243,7 +5308,7 @@ def show_help_dialog():
          '</ul></div>')
     html('<div class="help-card"><div class="help-h">十二、人员档案、排班前登记与通用口径</div><ul class="help-list">'
          '<li><b>假种额度</b>：' + esc(leave.QUOTA_FORMULA_TEXT) + '</li>'
-         '<li><b>人员档案</b>：新增与修改由审核人办理；年假额度按入职日期对应的工龄自动计算；新增人员参与后续排班草稿生成（未匹配到固定模板时默认排休，医助按跟随规则自动排班）。</li>'
+         '<li><b>人员档案</b>：新增与修改由审核人办理；年假额度按入职日期对应的工龄自动计算；新增人员参与后续排班草稿生成（未匹配到固定模板时默认排休，医助按跟随规则自动排班）。带教资格：默认主治及以上医师具备规培带教资格，档案列表与详情卡中标注；教学分计入医生绩效工作量（带教规培学员数×2.0 + 授课课时×1.5，仅具备带教资格者计入）。</li>'
          '<li><b>排班前登记</b>：排班前登记不可排班事项；排班智能体在生成草稿时自动规避并重排（将对应日期置休并重排二线搭班、医助跟随与 N2+ 覆盖）。预检为保守结构性判断：N2+ 每日覆盖缺口与孙晓萌一线二线搭班缺口；生成草稿时内置规则引擎还会执行完整校验与自动重排；可在页面下方「DeepSeek 智能分析」获取进一步协调建议（仅为建议，需人工确认）。</li>'
          '<li><b>DeepSeek 智能能力</b>：自然语言登记解析结果仅为建议，需人工确认 / 点击「确认写入登记」后逐条写入并留痕；周期分析将本周期事前登记、排班草稿与规则参数发送至 DeepSeek 生成人力风险与协调建议，结果仅作参考、需人工判断，不会直接修改排班或登记。未配置 API Key 时仍可使用手动登记与内置规则引擎预检。</li>'
          '<li><b>操作留痕</b>：所有关键操作（含强制排班理由、人工调整、审批意见等）均记录在「操作留痕」页，可按模块、操作人、是否强制筛选与关键字搜索；「是否强制」= 是 的记录（强制排班 / 强制调班 / 强制替班）在「理由」列展示填写理由。</li>'

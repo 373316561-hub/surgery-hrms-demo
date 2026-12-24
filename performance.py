@@ -22,6 +22,8 @@ FORMULA_TEXT = (
     "支援中人员：保留基本绩效（系数 1.00）+ 支援补贴（元/月），不按工作量计算。"
     "手术台次、管床数、病历数、质控分为可复现的月度工作量数据（按人员+月份哈希推导，跨月稳定）；"
     "门诊量、护理工时、夜班数、跟台/跟诊次数由该月排班自动计算；考勤扣分来自考勤异常（核销/补卡通过后取消）。"
+    "教学分（医生）= 带教规培学员数×2.0 + 授课课时×1.5，计入医生工作量分；"
+    "仅主治及以上医师具备规培带教资格（档案中标注，带教规培学员数取档案发展记录，授课课时按当月教学活动主讲/主持场次×每次课时）。"
 )
 CATEGORY_ORDER = {"医生": 0, "护士": 1, "医助": 2}
 
@@ -80,7 +82,30 @@ def _support_note_and_metrics(days, daily, transport, task_name, location=""):
     return total, note, metrics
 
 
-def compute_metrics(person, month, rows, ex_list):
+def teaching_metrics(person, month, sessions=None):
+    """教学分（仅主治及以上具备规培带教资格医师）：带教规培学员数取 staff_dev_records.teaching_count；
+    授课课时=当月教学活动主讲/主持场次 × 每次课时（教学查房/小讲课模板）。"""
+    qualified = rules.has_teaching_qualification(person)
+    if not qualified:
+        return {"teaching_qualified": False, "teaching_trainees": 0, "teaching_sessions": 0,
+                "teaching_hours": 0.0, "teaching_score": 0.0}
+    with db.db() as conn:
+        r = conn.execute("SELECT teaching_count FROM staff_dev_records WHERE person_id=?", (person["id"],)).fetchone()
+    trainees = int(r[0] or 0) if r is not None else 0
+    if sessions is None:
+        try:
+            import twolayer as tl
+            sessions = tl.teaching_sessions(month, db.get_persons())
+        except Exception:
+            sessions = []
+    my = [s for s in (sessions or []) if any((t or {}).get("id") == person["id"] for t in (s.get("teachers") or []))]
+    hours = round(sum(float(s.get("hours") or 0) for s in my), 2)
+    score = round(trainees * 2.0 + hours * 1.5, 2)
+    return {"teaching_qualified": True, "teaching_trainees": trainees, "teaching_sessions": len(my),
+            "teaching_hours": hours, "teaching_score": score}
+
+
+def compute_metrics(person, month, rows, ex_list, teaching_sessions=None):
     cat = person["category"]
     pid = person["id"]
     my_rows = [r for r in rows if r["person_id"] == pid]
@@ -96,7 +121,14 @@ def compute_metrics(person, month, rows, ex_list):
             "managed_beds": seed.get("managed_beds", 0),
             "medical_records": seed.get("medical_records", 0),
         }
-        score = (m["surgery_count"] * 2.0 + clinic_visits * 0.1 + m["managed_beds"] * 1.5 + m["medical_records"] * 0.5)
+        try:
+            tm = teaching_metrics(person, month, teaching_sessions)
+        except Exception:
+            tm = {"teaching_qualified": rules.has_teaching_qualification(person), "teaching_trainees": 0,
+                  "teaching_sessions": 0, "teaching_hours": 0.0, "teaching_score": 0.0}
+        m.update(tm)
+        score = (m["surgery_count"] * 2.0 + clinic_visits * 0.1 + m["managed_beds"] * 1.5 + m["medical_records"] * 0.5
+                 + float(tm.get("teaching_score") or 0.0))
     elif cat == "护士":
         work = [r for r in my_rows if r["shift"] != "休"]
         nights = [r for r in work if r["shift"] == "N"]
@@ -127,6 +159,11 @@ def generate_performance(month, operator, log=True):
     persons = db.get_persons()
     rows = sch.get_month_rows(month)
     ex_list = attendance.list_exceptions(month)
+    try:
+        import twolayer as tl
+        tsessions = tl.teaching_sessions(month, persons)
+    except Exception:
+        tsessions = []
     now = db.now_str()
     calc = []
     for p in persons:
@@ -147,7 +184,7 @@ def generate_performance(month, operator, log=True):
             calc.append({"person": p, "status": "离职", "metrics": {}, "score": 0.0, "quality": 0.0,
                          "deduction": 0.0, "subsidy": 0.0, "note": "已离职，不参与本期绩效分配", "skip_mean": True})
         else:
-            m, score, quality, ded = compute_metrics(p, month, rows, ex_list)
+            m, score, quality, ded = compute_metrics(p, month, rows, ex_list, teaching_sessions=tsessions)
             calc.append({"person": p, "status": "在岗", "metrics": m, "score": score, "quality": quality,
                          "deduction": ded, "subsidy": 0.0, "note": "", "skip_mean": False})
     # 岗位均值（按类别，仅统计在岗非支援人员）
@@ -334,6 +371,10 @@ def export_csv(month):
             "质控分": m.get("quality_score", ""),
             "跟台次数": m.get("follow_surgery", ""),
             "跟诊次数": m.get("follow_clinic", ""),
+            "带教资格": ("具备规培带教资格" if m.get("teaching_qualified") else ("不具备" if r["category"] == "医生" else "")),
+            "带教规培学员数": m.get("teaching_trainees", ""),
+            "授课课时": m.get("teaching_hours", ""),
+            "教学分": m.get("teaching_score", ""),
             "工作量分": r["workload_score"],
             "岗位均值": r["role_mean"],
             "质量加减分": r["quality_score"],
@@ -346,7 +387,8 @@ def export_csv(month):
             "说明": r.get("note") or "",
         })
     cols = ["月份", "姓名", "类别", "职称", "护士层级", "状态", "手术台次", "门诊量(人次)", "管床数", "病历数",
-            "护理工时(h)", "夜班数", "质控分", "跟台次数", "跟诊次数", "工作量分", "岗位均值", "质量加减分",
+            "护理工时(h)", "夜班数", "质控分", "跟台次数", "跟诊次数", "带教资格", "带教规培学员数", "授课课时", "教学分",
+            "工作量分", "岗位均值", "质量加减分",
             "考勤扣分", "自动系数", "最终系数", "是否人工调整", "调整理由", "支援补贴(元/月)", "说明"]
     df = pd.DataFrame(out_rows, columns=cols)
     return df.to_csv(index=False).encode("utf-8-sig")
