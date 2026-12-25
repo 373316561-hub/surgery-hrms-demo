@@ -463,6 +463,60 @@ def _solve_second_line_weeks(week_starts, weeks, sl_people, last_week, interval,
     return picks if rec(0) else None
 
 
+# v0.53 护理备班：仅护士称「备班」（不叫二线班）；护理很忙时到岗支援的备班，与医师二线相似
+NURSE_BACKUP_LABEL = "护理备班"
+NURSE_LEVEL_RANK = {"N4": 4, "N3": 3, "N2": 2, "N1": 1, "N0": 0}
+
+
+def nurse_backup_people(persons=None):
+    """具备护理备班资格的护士：在岗护士，能级高者优先，同能级按工号。"""
+    persons = persons if persons is not None else _in_pool_persons()
+    eligible = [p for p in persons if p.get("category") == "护士" and p.get("status") == "在岗"]
+    return sorted(eligible, key=lambda p: (-NURSE_LEVEL_RANK.get(p.get("nurse_level") or "", 0), p["id"]))
+
+
+def _assign_nurse_backup_weeks(week_starts, weeks, people, avail, prev_last_id=None):
+    """护理备班按周轮值：每周 1 名护士连续一周（周一至周日），避开当周不可用者，按能级顺序轮转且尽量不连周。"""
+    if not week_starts or not people:
+        return []
+    ids = [p["id"] for p in people]
+    n = len(people)
+    if prev_last_id in ids:
+        cursor = (ids.index(prev_last_id) + 1) % n
+    else:
+        cursor = _abs_week_index(week_starts[0]) % n
+    picks = []
+    last = None
+    for ws in week_starts:
+        week_ds = {d.isoformat() for d in weeks[ws]}
+        pick = None
+        pick_i = None
+        for step in range(n):
+            idx = (cursor + step) % n
+            p = people[idx]
+            if p["id"] == last:
+                continue
+            if any((p["id"], ds) in avail for ds in week_ds):
+                continue
+            pick = p
+            pick_i = idx
+            break
+        if pick is None:
+            pool = [p for p in people if not any((p["id"], ds) in avail for ds in week_ds)] or people
+            pick = min(pool, key=lambda p: (p["id"] == last, people.index(p)))
+            pick_i = people.index(pick)
+        picks.append(pick)
+        last = pick["id"]
+        cursor = (pick_i + 1) % n
+    return picks
+
+
+def _load_nurse_backup(month):
+    with db.db() as conn:
+        rows = db.rows_to_dicts(conn.execute("SELECT * FROM ss_nurse_backup WHERE month=? ORDER BY week_start", (month,)).fetchall())
+    return {r["week_start"]: r for r in rows}
+
+
 def _load_second_line(month):
     with db.db() as conn:
         rows = db.rows_to_dicts(conn.execute("SELECT * FROM ss_second_line WHERE month=? ORDER BY week_start", (month,)).fetchall())
@@ -1149,6 +1203,23 @@ def _generate_rotation(month, operator, cfg=None):
             conn.execute("INSERT OR REPLACE INTO ss_second_line (month, week_start, week_end, person_id, operator, updated_at) VALUES (?,?,?,?,?,?)",
                          (row[0], row[1], row[2], row[3], operator, db.now_str()))
 
+    # ---- 1b) 护理备班按周轮值（独立行；仅护士，护理繁忙时到岗支援，类似医师二线，不叫二线班） ----
+    nb_people = nurse_backup_people(persons)
+    nb_prev_last = None
+    try:
+        with db.db() as conn:
+            r = conn.execute("SELECT person_id FROM ss_nurse_backup WHERE month=? ORDER BY week_start DESC LIMIT 1", (prev_month,)).fetchone()
+            if r is not None:
+                nb_prev_last = r["person_id"]
+    except Exception:
+        pass
+    nb_picks = _assign_nurse_backup_weeks(week_starts, weeks, nb_people, avail, nb_prev_last)
+    with db.db() as conn:
+        conn.execute("DELETE FROM ss_nurse_backup WHERE month=?", (month,))
+        for ws, pick in zip(week_starts, nb_picks):
+            conn.execute("INSERT OR REPLACE INTO ss_nurse_backup (month, week_start, week_end, person_id, operator, updated_at) VALUES (?,?,?,?,?,?)",
+                         (month, ws.isoformat(), weeks[ws][-1].isoformat(), pick["id"], operator, db.now_str()))
+
     # ---- 2) 医生轮班（其余一线/夜班/急诊） ----
     duties = _assign_doctors_rotation(month, cells, persons, avail, cfg, clinic_keys, surgery_keys)
     if duties is None:
@@ -1565,6 +1636,37 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
         if reasons:
             add("second_line_qualification", "二线值班资格不符", r["person_id"], op.get("name") or "", week_ds,
                 "%s %s~%s 二线值班：%s" % (op.get("name") or "", rules.fmt_md(r["week_start"]),
+                                          rules.fmt_md(r["week_end"]), "；".join(reasons)))
+
+    # H3. 护理备班：仅护士（不叫二线班），须连续值班一周（周一至周日）
+    with db.db() as conn:
+        nb_rows_val = db.rows_to_dicts(conn.execute(
+            "SELECT n.*, p.name AS person_name, p.title, p.category, p.status, p.nurse_level FROM ss_nurse_backup n "
+            "LEFT JOIN persons p ON p.id=n.person_id WHERE n.month=? ORDER BY n.week_start", (month,)).fetchall())
+    for r in nb_rows_val:
+        op = p_by_id.get(r["person_id"])
+        if op is None:
+            op = {"id": r["person_id"], "name": r.get("person_name") or "", "title": r.get("title") or "",
+                  "category": r.get("category") or "", "status": r.get("status") or "",
+                  "nurse_level": r.get("nurse_level") or ""}
+        ws = db.parse_date(r["week_start"])
+        we = db.parse_date(r["week_end"])
+        week_ds = []
+        dd = ws
+        while dd <= we:
+            if dd.isoformat() in dates:
+                week_ds.append(dd.isoformat())
+            dd += timedelta(days=1)
+        if not week_ds:
+            week_ds = [r["week_start"]]
+        reasons = []
+        if not (op.get("category") == "护士" and op.get("status") == "在岗"):
+            reasons.append("护理备班须由在岗护士担任（现任类别 %s / 状态 %s）" % (op.get("category") or "—", op.get("status") or "—"))
+        if ws.weekday() != 0 or (we - ws).days != 6:
+            reasons.append("护理备班须连续值班一周（周一至周日）")
+        if reasons:
+            add("nurse_backup_qualification", "护理备班安排不符", r["person_id"], op.get("name") or "", week_ds,
+                "%s %s~%s 护理备班：%s" % (op.get("name") or "", rules.fmt_md(r["week_start"]),
                                           rules.fmt_md(r["week_end"]), "；".join(reasons)))
 
     # I. 二线轮值间隔
@@ -2216,6 +2318,7 @@ def on_person_dispatched(person_id, operator="", title=""):
         with db.db() as conn:
             conn.execute("DELETE FROM ss_rows WHERE person_id=? AND month>=?", (person_id, cur_m))
             conn.execute("DELETE FROM ss_second_line WHERE person_id=? AND month>=?", (person_id, cur_m))
+            conn.execute("DELETE FROM ss_nurse_backup WHERE person_id=? AND month>=?", (person_id, cur_m))
             conn.execute("DELETE FROM schedule_confirmations WHERE person_id=? AND month>=?", (person_id, cur_m))
         db.add_log(operator or "系统", "排班", "支援派出退出排班池（智能排班）", target="人员 #%d · %s" % (person_id, title or ""),
                    new_value="已退出智能排班池（本月及以后移除排班）", detail="派遣支援派出自动退出排班池，看板/排班网格不再排入该人员")
@@ -2258,10 +2361,21 @@ def get_grid(month):
         if row:
             op = db.get_person(row["person_id"])
             sl_dates[d] = {"person_id": row["person_id"], "name": (op or {}).get("name") or "", "title": (op or {}).get("title") or ""}
+    nb = _load_nurse_backup(month)
+    nb_dates = {}
+    for d in dates:
+        wd = db.parse_date(d)
+        ws = _week_start(wd).isoformat()
+        row = nb.get(ws)
+        if row:
+            op = db.get_person(row["person_id"])
+            nb_dates[d] = {"person_id": row["person_id"], "name": (op or {}).get("name") or "",
+                           "title": (op or {}).get("title") or "", "nurse_level": (op or {}).get("nurse_level") or ""}
     val = validate_month(month) if cells else {"violations": [], "notices": []}
     return {
         "month": month, "persons": persons, "in_pool": in_pool, "support_persons": support_persons,
         "dates": dates, "cells": cells, "effective": eff, "second_line": sl_dates,
+        "nurse_backup": nb_dates,
         "availability": availability_entries(month),
         "violations": val.get("violations") or [], "notices": val.get("notices") or [],
         "flow": get_flow_state(month), "status": get_schedule_status(month),

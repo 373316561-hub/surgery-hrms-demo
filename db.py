@@ -685,6 +685,15 @@ CREATE TABLE IF NOT EXISTS ss_second_line (
     updated_at TEXT,
     PRIMARY KEY(month, week_start)
 );
+CREATE TABLE IF NOT EXISTS ss_nurse_backup (
+    month TEXT NOT NULL,
+    week_start TEXT NOT NULL,
+    week_end TEXT NOT NULL,
+    person_id INTEGER NOT NULL,
+    operator TEXT DEFAULT '',
+    updated_at TEXT,
+    PRIMARY KEY(month, week_start)
+);
 CREATE TABLE IF NOT EXISTS ss_rows (
     month TEXT NOT NULL,
     person_id INTEGER NOT NULL,
