@@ -408,6 +408,61 @@ def _load_cells(month):
     return cells
 
 
+# v0.52 二线值班口径：副主任医师及以上在岗医生，按周连续值班（周一至周日同一人），24 小时值班/听班
+SECOND_LINE_MIN_RANK = 3
+
+
+def second_line_eligible(person):
+    """二线值班资格：在岗医生且职称为副主任医师及以上（主任医师亦可）。"""
+    if not person:
+        return False
+    return (person.get("category") == "医生" and person.get("status") == "在岗"
+            and rules.title_rank(person.get("title") or "") >= SECOND_LINE_MIN_RANK)
+
+
+def second_line_people(persons=None):
+    """具备二线资格的医生：副主任医师优先、主任医师其次，同职称按工号排序。"""
+    persons = persons if persons is not None else _in_pool_persons()
+    eligible = [p for p in persons if second_line_eligible(p)]
+    return sorted(eligible, key=lambda p: (abs(rules.title_rank(p.get("title") or "") - SECOND_LINE_MIN_RANK), p["id"]))
+
+
+def _solve_second_line_weeks(week_starts, weeks, sl_people, last_week, interval, avail):
+    """回溯求解按周二线：同一人连续值一周（周一至周日），本周有不可用日期者排除，同人间隔≥interval 周。"""
+    if not week_starts or not sl_people:
+        return None
+    last = dict(last_week)
+    picks = []
+    n = len(week_starts)
+
+    def rec(i):
+        if i == n:
+            return True
+        ws = week_starts[i]
+        week_ds = {d.isoformat() for d in weeks[ws]}
+        start = _abs_week_index(ws) % len(sl_people)
+        ordered = sl_people[start:] + sl_people[:start]
+        for p in ordered:
+            if any((p["id"], ds) in avail for ds in week_ds):
+                continue
+            lw = last.get(p["id"])
+            if lw is not None and ((ws - lw).days // 7) < interval:
+                continue
+            prev = last.get(p["id"])
+            last[p["id"]] = ws
+            picks.append(p)
+            if rec(i + 1):
+                return True
+            picks.pop()
+            if prev is None:
+                last.pop(p["id"], None)
+            else:
+                last[p["id"]] = prev
+        return False
+
+    return picks if rec(0) else None
+
+
 def _load_second_line(month):
     with db.db() as conn:
         rows = db.rows_to_dicts(conn.execute("SELECT * FROM ss_second_line WHERE month=? ORDER BY week_start", (month,)).fetchall())
@@ -1053,16 +1108,8 @@ def _generate_rotation(month, operator, cfg=None):
         clinic_keys.setdefault((c["person_id"], int(c["weekday"])), set()).add(c["half_day"])
     surgery_keys = set((s["group_name"], int(s["weekday"])) for s in surgeries)
 
-    # ---- 1) 二线按周轮值（独立行；主治及以上） ----
-    eligible = [p for p in persons if p.get("category") == "医生" and p.get("status") == "在岗"
-                and rules.title_rank(p.get("title") or "") >= 2]
-    # 轮值顺序（副主任及以上优先，再按工号）：陈志远、郑凯文、刘慧敏、宋佳音
-    order = ["陈志远", "郑凯文", "刘慧敏", "宋佳音"]
-    sl_people = [next((p for p in eligible if p["name"] == nm), None) for nm in order]
-    sl_people = [p for p in sl_people if p is not None]
-    for p in eligible:
-        if p not in sl_people:
-            sl_people.append(p)
+    # ---- 1) 二线按周轮值（独立行；副主任医师及以上，连续一周、24 小时值班/听班） ----
+    sl_people = second_line_people(persons)
     try:
         interval = int(cfg.get("second_line_interval_weeks", 2))
     except Exception:
@@ -1077,34 +1124,25 @@ def _generate_rotation(month, operator, cfg=None):
                 last_week[r["person_id"]] = db.parse_date(r["week_start"])
     except Exception:
         pass
+    week_starts = sorted(weeks.keys())
+    picks = _solve_second_line_weeks(week_starts, weeks, sl_people, last_week, interval, avail) if sl_people else None
+    if picks is None and sl_people:
+        # 兜底：间隔/可用性无法同时满足时，优先每周可用且最久未值者（校验会提示间隔违规）
+        picks = []
+        local_last = dict(last_week)
+        for ws in week_starts:
+            week_ds = {d.isoformat() for d in weeks[ws]}
+            avail_people = [p for p in sl_people if not any((p["id"], ds) in avail for ds in week_ds)]
+            pool = avail_people or sl_people
+            pick = min(pool, key=lambda p: (local_last.get(p["id"], date(2000, 1, 1)), sl_people.index(p)))
+            local_last[pick["id"]] = ws
+            picks.append(pick)
     sl_rows = []
     # 清理本月旧二线
     with db.db() as conn:
         conn.execute("DELETE FROM ss_second_line WHERE month=?", (month,))
-    for ws in sorted(weeks.keys()):
+    for ws, pick in zip(week_starts, picks or []):
         wds = weeks[ws]
-        # 候选：本周无不可用、且满足轮值间隔
-        week_ds = {d.isoformat() for d in wds}
-        avail_people = []
-        for p in sl_people:
-            if any((p["id"], ds) in avail for ds in week_ds):
-                continue
-            avail_people.append(p)
-        if not avail_people:
-            avail_people = sl_people[:]
-        start = _abs_week_index(ws) % len(avail_people)
-        ordered = avail_people[start:] + avail_people[:start]
-        pick = None
-        for p in ordered:
-            lw = last_week.get(p["id"])
-            if lw is None or ((ws - lw).days // 7) >= interval:
-                pick = p
-                break
-        if pick is None:
-            # 无法满足间隔时选择最久未值者（校验会提示）
-            ordered2 = sorted(ordered, key=lambda x: last_week.get(x["id"], date(2000, 1, 1)))
-            pick = ordered2[0]
-        last_week[pick["id"]] = ws
         sl_rows.append((month, ws.isoformat(), wds[-1].isoformat(), pick["id"]))
     with db.db() as conn:
         for row in sl_rows:
@@ -1493,11 +1531,41 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
                 if c.get("night") not in (C_NIGHT, C_EMERG):
                     continue
                 sl = second_line_for_date(month, ds)
-                if sl is None or rules.title_rank(sl.get("title") or "") < 2:
+                if sl is None or rules.title_rank(sl.get("title") or "") < SECOND_LINE_MIN_RANK:
                     bad.append(ds)
             if bad:
                 add("sun_needs_second_line", "夜班/急诊一线无二线听班", p["id"], p["name"], bad,
-                    "%s %s 排夜班/急诊一线，当周无主治及以上二线听班" % (p["name"], "、".join(rules.fmt_md(x) for x in bad)))
+                    "%s %s 排夜班/急诊一线，当周无副主任医师及以上二线听班" % (p["name"], "、".join(rules.fmt_md(x) for x in bad)))
+
+    # H2. 二线值班资格与连续一周值班（v0.52：副主任医师及以上，按周连续、24 小时值班/听班）
+    with db.db() as conn:
+        sl_rows_val = db.rows_to_dicts(conn.execute(
+            "SELECT s.*, p.name AS person_name, p.title, p.category, p.status FROM ss_second_line s "
+            "LEFT JOIN persons p ON p.id=s.person_id WHERE s.month=? ORDER BY s.week_start", (month,)).fetchall())
+    for r in sl_rows_val:
+        op = p_by_id.get(r["person_id"])
+        if op is None:
+            op = {"id": r["person_id"], "name": r.get("person_name") or "", "title": r.get("title") or "",
+                  "category": r.get("category") or "", "status": r.get("status") or ""}
+        ws = db.parse_date(r["week_start"])
+        we = db.parse_date(r["week_end"])
+        week_ds = []
+        dd = ws
+        while dd <= we:
+            if dd.isoformat() in dates:
+                week_ds.append(dd.isoformat())
+            dd += timedelta(days=1)
+        if not week_ds:
+            week_ds = [r["week_start"]]
+        reasons = []
+        if not second_line_eligible(op):
+            reasons.append("二线须由副主任医师及以上在岗医师值班（现职称 %s）" % (op.get("title") or "—"))
+        if ws.weekday() != 0 or (we - ws).days != 6:
+            reasons.append("二线须连续值班一周（周一至周日）")
+        if reasons:
+            add("second_line_qualification", "二线值班资格不符", r["person_id"], op.get("name") or "", week_ds,
+                "%s %s~%s 二线值班：%s" % (op.get("name") or "", rules.fmt_md(r["week_start"]),
+                                          rules.fmt_md(r["week_end"]), "；".join(reasons)))
 
     # I. 二线轮值间隔
     try:
