@@ -803,6 +803,12 @@ def _perform_dispatch(app, task, person, operator, note=""):
             part += "；重算：" + "；".join(r["changes"])
         summary_parts.append(part)
     summary = " ｜ ".join(summary_parts) if summary_parts else "该人当前无进行中的排班月份"
+    # v0.49：新智能排班（ss_rows）同步自动退出排班池
+    try:
+        import smart_schedule as _ss_mod
+        _ss_mod.on_person_dispatched(person["id"], operator, title)
+    except Exception:
+        pass
 
     # 2) 双周排班：end_date>=today 的周期移除该人排班后调用排班智能体重排并写回（D3）
     bw_removed = 0

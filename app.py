@@ -25,6 +25,7 @@ import preplan
 import deepseek_ai
 import promotion
 import twolayer as tl
+import smart_schedule as ssm
 
 st.set_page_config(page_title="临床科室人力资源智能管理平台", layout="wide", initial_sidebar_state="expanded")
 
@@ -378,6 +379,53 @@ table.simple tr.row-danger td {background: rgba(255,107,139,.12); color:#ffb3c4;
 .st-key-dash_card_wrap_today:focus-within .metric-card,
 .st-key-dash_card_wrap_gaps:focus-within .metric-card,
 .st-key-dash_card_wrap_surgery:focus-within .metric-card {transform:translateY(-2px); border-color:rgba(255,154,69,.65) !important; box-shadow:0 6px 22px rgba(255,138,60,.18) !important;}
+
+/* ---------- v0.49 智能排班全彩色网格（HTML/CSS，不使用 st.dataframe） ---------- */
+.ss-grid-wrap {overflow-x:auto; border-radius:10px; border:1px solid var(--line); background:#120d1c; padding:6px;}
+table.ss-grid {border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:11px;}
+table.ss-grid th {position:sticky; top:0; z-index:2; background:#1b1428; color:#e9dfee; font-weight:600; padding:4px 2px; border:1px solid #2a203a; min-width:52px; text-align:center; font-size:11px;}
+table.ss-grid th.ss-namecol {position:sticky; left:0; z-index:3; min-width:102px; max-width:112px; text-align:left; padding:4px 6px; background:#171122;}
+table.ss-grid td.ss-namecol {position:sticky; left:0; z-index:2; background:#171122; color:#f1eaf6; font-weight:700; padding:4px 6px; border:1px solid #2a203a; min-width:102px; max-width:112px; font-size:11.5px; white-space:nowrap;}
+table.ss-grid td {border:1px solid #241c33; padding:0; height:54px; width:52px; min-width:52px; max-width:52px; text-align:center; vertical-align:middle; position:relative; overflow:visible;}
+.ss-cellbox {position:relative; width:100%; height:54px; display:flex; flex-direction:column; overflow:hidden; border-radius:2px;}
+.ss-band {flex:1 1 0; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; line-height:1.05; white-space:nowrap; overflow:hidden;}
+.ss-band.ss-half {min-height:27px;}
+.ss-band.ss-nightband {flex:0 0 20px; min-height:20px; font-size:10.5px;}
+.ss-c-default {background:#f3e9d2; color:#4a3b22;}
+.ss-c-rest {background:repeating-linear-gradient(45deg,#e8e8ec,#e8e8ec 5px,#d8d8de 5px,#d8d8de 10px); color:#666672;}
+.ss-c-clinic {background:#cbbcf2; color:#2c1f55;}
+.ss-c-first {background:#bcd9f7; color:#143a63;}
+.ss-c-night {background:#1e3a6b; color:#ffffff;}
+.ss-c-emerg {background:#ffb066; color:#4a2500;}
+.ss-c-teach {background:#bfe3dc; color:#123f38;}
+.ss-c-morning {background:#c9edc9; color:#1e4a1e;}
+.ss-c-evening {background:#8fd19a; color:#103a18;}
+.ss-c-bignight {background:#2f7a45; color:#ffffff;}
+.ss-c-follows, .ss-c-followc, .ss-c-assistt {background:#ead7c3; color:#4a3320;}
+.ss-c-leave {background:#fff1b8; color:#5a4700;}
+.ss-c-outing {background:#cdeff2; color:#0f4a4f;}
+.ss-c-support {background:#f7e2a3; color:#5b4300;}
+.ss-c-second {background:#f6c9da; color:#5a1f37; font-weight:700; font-size:11px;}
+.ss-c-secondname {background:#f6c9da; color:#5a1f37; font-weight:700; font-size:11.5px; height:44px; display:flex; align-items:center; justify-content:center;}
+.ssc-total-seg {box-shadow: inset 0 0 0 2px #1f3a6b;}
+.ss-cellbox.ssc-sel::before {content:""; position:absolute; inset:0; border:3px solid #ffd166; z-index:5; pointer-events:none; border-radius:2px;}
+.ss-cellbox.ssc-viol::after {content:""; position:absolute; inset:0; border:3px solid #ff2d55; z-index:6; pointer-events:none; border-radius:2px;}
+.ss-cellbox.ssc-forced::after {border:3px dashed #ffb347;}
+.ssc-viol {outline:3px solid #ff2d55 !important; outline-offset:-3px; box-shadow: inset 0 0 0 3px rgba(255,45,85,.85) !important; z-index:2;}
+.ssc-forced {outline:3px dashed #ffb347 !important; outline-offset:-3px; box-shadow: inset 0 0 0 3px rgba(255,179,71,.75) !important; z-index:2;}
+.ssc-sel {outline:3px solid #ffd166; outline-offset:-3px; z-index:4;}
+.ss-cell-hover {position:absolute; inset:0; display:flex; flex-direction:column; cursor:default;}
+.ss-cell-hover:hover::after {content:attr(data-tip); position:absolute; left:0; top:54px; min-width:180px; max-width:280px; background:#0f0b18; color:#f4effa; border:1px solid #5a4a78; border-radius:8px; padding:7px 9px; font-size:11.5px; line-height:1.5; white-space:pre-line; text-align:left; z-index:99; box-shadow:0 8px 24px rgba(0,0,0,.55); pointer-events:none;}
+.ss-legend-title {font-size:13px; color:var(--text-2); margin:6px 0 4px 0;}
+table.ss-support-strip {border-collapse:collapse; width:max-content; min-width:100%; font-size:11px; margin-bottom:8px;}
+table.ss-support-strip td {background:#f7e2a3; color:#5b4300; font-weight:700; border:1px solid #caa94e; padding:4px 2px; text-align:center; min-width:52px; height:30px;}
+table.ss-support-strip td.ss-namecol {min-width:102px; max-width:112px; text-align:left; padding:4px 6px;}
+.ss-pink-row td {background:#f6c9da !important;}
+.ss-unavail-grey {background:#2b2635; color:#a8a2b4; border-left:3px solid #777; border-radius:8px; padding:8px 12px; font-size:13px; line-height:1.8; margin:6px 0 8px 0;}
+.ss-step-head {display:flex; align-items:center; gap:8px; margin:6px 0 4px 0;}
+.ss-step-dot {display:inline-flex; width:26px; height:26px; border-radius:50%; align-items:center; justify-content:center; background:var(--grad-primary); color:#241006; font-weight:800; font-size:13px;}
+[class*="st-key-ss_leg_"] button {font-size:11.5px !important; padding:2px 4px !important; min-height:30px !important;}
+.ss-setting-box {background:rgba(21,16,31,.72); border:1px solid var(--line); border-radius:10px; padding:8px 12px; margin:4px 0 8px 0;}
 </style>"""
 
 
@@ -1667,57 +1715,816 @@ def page_preplan():
                 html('<div class="err-box">DeepSeek 分析失败：%s</div>' % esc(an_show.get("error") or "调用失败"))
 
 
+# ===========================================================================
+# v0.49 智能排班：全彩色网格 + 5 步流程（替换原双周/两层月度版本）
+# ===========================================================================
+_SS_LEGEND = [
+    ("default", "默认·管床/手术"), ("clinic", "门诊"), ("teach", "教学"), ("first", "一线"),
+    ("night", "夜班"), ("emerg", "急诊"), ("second", "二线"), ("morning", "早班"),
+    ("evening", "小夜"), ("bignight", "大夜"), ("assist", "跟台/跟诊"), ("rest", "休息"),
+    ("leave", "年假/育儿"), ("outing", "外出"), ("support", "支援"),
+]
+
+
+def _ss_code_class(code):
+    if code in (ssm.C_DEFAULT, ssm.C_SURGERY, "", None):
+        return "ss-c-default"
+    if code == ssm.C_REST:
+        return "ss-c-rest"
+    if code == ssm.C_CLINIC:
+        return "ss-c-clinic"
+    if code == ssm.C_FIRST:
+        return "ss-c-first"
+    if code == ssm.C_NIGHT:
+        return "ss-c-night"
+    if code == ssm.C_EMERG:
+        return "ss-c-emerg"
+    if code == ssm.C_TEACH:
+        return "ss-c-teach"
+    if code == ssm.C_MORNING:
+        return "ss-c-morning"
+    if code == ssm.C_EVENING:
+        return "ss-c-evening"
+    if code == ssm.C_BIG_NIGHT:
+        return "ss-c-bignight"
+    if code in (ssm.C_FOLLOW_S, ssm.C_FOLLOW_C, ssm.C_ASSIST_T):
+        return "ss-c-follows"
+    if code == ssm.C_OUT:
+        return "ss-c-outing"
+    if code == ssm.C_SUPPORT:
+        return "ss-c-support"
+    if code in ssm.LEAVE_SHORT.values():
+        return "ss-c-leave"
+    return "ss-c-default"
+
+
+def _ss_code_cat(code):
+    if code in (ssm.C_DEFAULT, ssm.C_SURGERY, "", None):
+        return "default"
+    if code == ssm.C_REST:
+        return "rest"
+    if code == ssm.C_CLINIC:
+        return "clinic"
+    if code == ssm.C_TEACH:
+        return "teach"
+    if code == ssm.C_FIRST:
+        return "first"
+    if code == ssm.C_NIGHT:
+        return "night"
+    if code == ssm.C_EMERG:
+        return "emerg"
+    if code in (ssm.C_MORNING,):
+        return "morning"
+    if code in (ssm.C_EVENING,):
+        return "evening"
+    if code in (ssm.C_BIG_NIGHT,):
+        return "bignight"
+    if code in (ssm.C_FOLLOW_S, ssm.C_FOLLOW_C, ssm.C_ASSIST_T):
+        return "assist"
+    if code == ssm.C_OUT:
+        return "outing"
+    if code == ssm.C_SUPPORT:
+        return "support"
+    if code in ssm.LEAVE_SHORT.values():
+        return "leave"
+    return "default"
+
+
+def _ss_band_text(code):
+    if code in (ssm.C_DEFAULT, ssm.C_SURGERY, "", None):
+        return ""
+    return code
+
+
+def _ss_cell_bands(cell):
+    """返回 [(code, cat), ...]：上/下午分区与夜间条；全彩色，必有颜色。"""
+    if cell.get("unavailable"):
+        code = cell.get("entry", {}).get("label") or cell.get("am") or "休假"
+        return [(code, _ss_code_cat(code))]
+    am, pm, night = cell.get("am") or "", cell.get("pm") or "", cell.get("night") or ""
+    if night in (ssm.C_NIGHT, ssm.C_EMERG) and am in ("", ssm.C_DEFAULT, ssm.C_REST) and pm in ("", ssm.C_DEFAULT, ssm.C_REST):
+        return [(night, _ss_code_cat(night))]
+    bands = []
+    if am == pm:
+        bands.append((am or ssm.C_DEFAULT, _ss_code_cat(am or ssm.C_DEFAULT)))
+    else:
+        bands.append((am or ssm.C_DEFAULT, _ss_code_cat(am or ssm.C_DEFAULT)))
+        bands.append((pm or ssm.C_DEFAULT, _ss_code_cat(pm or ssm.C_DEFAULT)))
+    if night in (ssm.C_NIGHT, ssm.C_EMERG):
+        bands.append((night, _ss_code_cat(night)))
+    return bands
+
+
+def _ss_render_grid(data, highlight="", selected=None):
+    month = data["month"]
+    dates = data["dates"]
+    persons = data["in_pool"]
+    p_by_id = {p["id"]: p for p in data["persons"]}
+    eff = data["effective"]
+    violations = data.get("violations") or []
+    vmap = {}
+    for v in violations:
+        for k in (v.get("cell_keys") or []):
+            try:
+                kk = (int(k[0]), k[1])
+            except Exception:
+                continue
+            vmap[kk] = v
+    # 列头
+    h1 = '<tr><th class="ss-namecol">人员 / 日期</th>'
+    for ds in dates:
+        d = db.parse_date(ds)
+        h1 += '<th>%s<br><span style="font-weight:400;font-size:9px;opacity:.75;">%s</span></th>' % (ds[5:], ssm.WD_CN[d.weekday()][1])
+    h1 += '</tr>'
+    rows_html = []
+
+    def _person_meta(p):
+        lv = ("·" + (p.get("nurse_level") or "")) if p.get("nurse_level") else ""
+        return "%s<br><span style=\"font-weight:400;font-size:9.5px;color:#b9aecb;\">%s·%s%s</span>" % (
+            esc(p["name"]), esc(p.get("category") or ""), esc(p.get("title") or ""), esc(lv))
+
+    def _cell_html(p, ds):
+        key = (p["id"], ds)
+        cell = eff.get(key) or {"am": ssm.C_DEFAULT, "pm": ssm.C_DEFAULT, "night": ""}
+        bands = _ss_cell_bands(cell)
+        cats = set(c for _, c in bands)
+        # tooltip
+        if cell.get("unavailable"):
+            e = cell.get("entry") or {}
+            tip = "%s｜%s｜%s（%s，%s~%s）" % (p["name"], e.get("label") or "休假", e.get("reason") or "", e.get("source") or "", e.get("start_date") or "", e.get("end_date") or "")
+            status_txt = "不可排班：%s" % (e.get("reason") or e.get("label") or "")
+        else:
+            am, pm, night = cell.get("am") or "", cell.get("pm") or "", cell.get("night") or ""
+            tip = "%s｜班种：上午 %s / 下午 %s / 夜间 %s｜时段：%s" % (
+                p["name"], am or "回病房/管床", pm or "回病房/管床", night or "无",
+                ("08:00–16:00" if (am == ssm.C_CLINIC or pm == ssm.C_CLINIC or am == ssm.C_FIRST or pm == ssm.C_FIRST) else "按班种执行"))
+            status_txt = "规则校验正常"
+        v = vmap.get(key)
+        cls_extra = ""
+        style_extra = ""
+        if v is not None:
+            cls_extra += " ssc-viol"
+            if v.get("forced"):
+                cls_extra += " ssc-forced"
+                status_txt = "已强制保留：%s（%s）" % (v.get("forced_reason") or "", v.get("message") or "")
+            else:
+                status_txt = "违规：%s" % (v.get("message") or "")
+        if selected is not None and tuple(selected) == key:
+            cls_extra += " ssc-sel"
+        if p.get("name") == ssm.TOTAL_RESIDENT_NAME and any(c in cats for c in ("first", "night")) and not cell.get("unavailable"):
+            cls_extra += " ssc-total-seg"
+        if highlight:
+            if highlight not in cats:
+                style_extra += "opacity:.22;"
+            else:
+                style_extra += "box-shadow: inset 0 0 0 2px #ffffff;"
+        tip_full = tip + "｜规则校验：" + status_txt
+        bands_html = ""
+        for code, cat in bands:
+            bcls = _ss_code_class(code)
+            if len(bands) > 1 and code == bands[-1][0] and cat in ("night", "emerg") and cell.get("night") == code:
+                bcls += " ss-nightband"
+            bands_html += '<div class="ss-band %s" style="font-size:%dpx;">%s</div>' % (
+                bcls, (12 if len(bands) == 1 else 10), esc(_ss_band_text(code)))
+        return '<td><div class="ss-cellbox%s" style="%s"><div class="ss-cell-hover" data-tip="%s" title="%s">%s</div></div></td>' % (
+            cls_extra, style_extra, esc(tip_full), esc(tip_full), bands_html), cats
+
+    doctor_done = False
+    for p in persons:
+        if p.get("category") != "医生" and not doctor_done:
+            # 插入备呼二线独立行（粉底，显示当日二线姓名）
+            doctor_done = True
+            sl_cells = ""
+            for ds in dates:
+                sl = (data.get("second_line") or {}).get(ds)
+                nm = (sl or {}).get("name") or "—"
+                tip = "备呼二线（按周轮值·听班）：%s %s" % (nm, (sl or {}).get("title") or "")
+                sl_cells += '<td class="ss-c-second"><div class="ss-c-secondname" title="%s">%s</div></td>' % (esc(tip), esc(nm))
+            rows_html.append('<tr class="ss-pink-row"><td class="ss-namecol" style="background:#5a1f37;color:#ffe6ef;">备呼二线</td>%s</tr>' % sl_cells)
+        tds = ""
+        for ds in dates:
+            cell_html, _cats = _cell_html(p, ds)
+            tds += cell_html
+        rows_html.append('<tr><td class="ss-namecol">%s</td>%s</tr>' % (_person_meta(p), tds))
+    if not doctor_done:
+        sl_cells = "".join('<td class="ss-c-second"><div class="ss-c-secondname">%s</div></td>' % esc(((data.get("second_line") or {}).get(ds) or {}).get("name") or "—") for ds in dates)
+        rows_html.insert(0, '<tr class="ss-pink-row"><td class="ss-namecol" style="background:#5a1f37;color:#ffe6ef;">备呼二线</td>%s</tr>' % sl_cells)
+
+    support_html = ""
+    supports = data.get("support_persons") or []
+    if supports:
+        sp_cells = "".join('<td>支援</td>' for _ in dates)
+        for sp in supports:
+            support_html += '<table class="ss-support-strip"><tr><td class="ss-namecol">支援中（不参与排班）：%s</td>%s</tr></table>' % (esc(sp["name"]), sp_cells)
+
+    return support_html + '<div class="ss-grid-wrap"><table class="ss-grid">' + h1 + "".join(rows_html) + '</table></div>'
+
+
+def _ss_flow_chain(flow, status):
+    steps = [("可用性确认", bool(flow.get("availability_confirmed"))), ("固定班套入", bool(flow.get("fixed_applied"))),
+             ("轮班生成", bool(flow.get("duty_generated"))), ("人工调整", bool(flow.get("duty_generated"))),
+             ("发布确认", status == "published")]
+    parts = []
+    for i, (nm, done) in enumerate(steps, 1):
+        cls = "flow-step" + (" ss-step-done" if done else "")
+        parts.append('<div class="flow-step"><div class="flow-num">%d</div><div><div class="flow-title">%s</div><div class="flow-desc">%s</div></div></div>' % (
+            i, esc(nm), "已完成" if done else "待完成"))
+    return '<div class="flow-chain">' + '<div class="flow-arrow">→</div>'.join(parts) + '</div>'
+
+
+def _ss_locate_cb(name, ds, pid_):
+    ss["ss_edit_person"] = name
+    ss["ss_edit_date"] = ds
+    ss["ss_edit_slot"] = "全天"
+    ss["ss_selected"] = (int(pid_ or 0), ds)
+    ss["ss_highlight"] = ""
+
+
+def _ss_leg_cb(cat):
+    ss["ss_highlight"] = "" if ss.get("ss_highlight") == cat else cat
+
+
+def _ss_card_cb(ckey):
+    ss["ss_edit_person"] = ckey
+
+
 def page_schedule():
     st.title("智能排班")
     show_flash()
-    html('<div class="flow-chain">'
-         '<div class="flow-head">双周排班流程</div>'
-         '<div class="flow-step"><div class="flow-num">1</div><div><div class="flow-title">事前登记</div><div class="flow-desc">休假/外出/学习等，排班前登记（可 AI 解析）</div></div></div>'
-         '<div class="flow-arrow">→</div>'
-         '<div class="flow-step"><div class="flow-num">2</div><div><div class="flow-title">手术排台 · 生成草稿</div><div class="flow-desc">上传手术排台；结合排班前登记生成草稿</div></div></div>'
-         '<div class="flow-arrow">→</div>'
-         '<div class="flow-step"><div class="flow-num">3</div><div><div class="flow-title">个人确认 · 提交审核</div><div class="flow-desc">本人确认；副主任医师 / N3 分管提交</div></div></div>'
-         '<div class="flow-arrow">→</div>'
-         '<div class="flow-step"><div class="flow-num">4</div><div><div class="flow-title">双签发布</div><div class="flow-desc">科主任 / 护士长审核签认后生成正式排班表</div></div></div>'
-         '<div class="flow-arrow">→</div>'
-         '<div class="flow-step"><div class="flow-num">5</div><div><div class="flow-title">周手术确认 · 冲突替班</div><div class="flow-desc">科主任按周确认手术；冲突替班由负责人确认</div></div></div>'
-         '</div>')
-    if can_upload_surgery_plan():
-        with st.expander("上传手术排台表（Word / Excel / PDF）", expanded=False):
-            st.caption("表头需含：日期、医疗组或医生（至少一项）、台数（可选）、备注（可选）；导入后在生成双周 / 月度智能排班时与排班前人员情况共同生效。")
-            _sp_up = st.file_uploader("上传手术排台表（.docx / .xlsx / .pdf）", type=["docx", "xlsx", "pdf"], key="surg_plan_file")
-            if _sp_up is not None:
-                st.caption("已选择：%s（%d 字节）" % (_sp_up.name, len(_sp_up.getvalue())))
-            if st.button("导入手术排台表", key="btn_surg_plan_import"):
-                if _sp_up is None:
-                    set_flash("error", "请先选择手术排台表文件。")
+    # 月份选择
+    try:
+        _dm = ssm.default_month()
+    except Exception:
+        _dm = db.next_month()
+    _cur_m = db.current_month()
+    _months = []
+    for _m in [_cur_m, _dm, db.add_months(date(int(_dm[:4]), int(_dm[5:7]), 1), -1).strftime("%Y-%m"),
+               db.add_months(date(int(_dm[:4]), int(_dm[5:7]), 1), 1).strftime("%Y-%m")]:
+        if _m not in _months:
+            _months.append(_m)
+    _months = sorted(_months)
+    if ss.get("ss_month_sel") not in _months:
+        ss["ss_month_sel"] = _dm
+    mc1, mc2, mc3 = st.columns([1.2, 2.3, 1.0])
+    month = mc1.selectbox("排班月份（智能排班）", _months, key="ss_month_sel")
+    data = ssm.get_grid(month)
+    flow = data.get("flow") or ssm.get_flow_state(month)
+    status = data.get("status")
+    with mc2:
+        html('<div style="margin-top:26px;">%s %s　%s</div>' % (
+            badge(month, "blue"), badge("已发布·正式" if status == "published" else ("草稿" if status == "draft" else "待生成"), "green" if status == "published" else "yellow"),
+            badge("v0.49 智能排班 · 5 步流程", "violet" if False else "blue")))
+    with mc3:
+        st.write("")
+        if data["cells"]:
+            export_button(pd.DataFrame(ssm.export_rows(month)), "智能排班表_%s.csv" % month, "btn_ss_export_top")
+    html(_ss_flow_chain(flow, status))
+    _can_manage = is_approver() or can_schedule_any()
+    _is_appr = is_approver()
+
+    # ---- 使用说明（默认展开，缩略字对照表） ----
+    with st.expander("使用说明（缩略字对照表 · 排班规则 · 默认展开）", expanded=True):
+        _help_html = (
+            '<div class="help-card"><div class="help-h">缩略字对照表（全彩色网格 · 格内文字≤2字，二线行显示姓名）</div>'
+            '<table class="simple" style="font-size:12.8px;margin-bottom:8px;">'
+            '<tr><th>格内简称</th><th>含义与时段</th></tr>'
+            '<tr><td><b>门诊</b></td><td>门诊班（半天制；格内上半=上午、下半=下午，下半浅色=下午回病房；半天紫色块为门诊）</td></tr>'
+            '<tr><td><b>教学</b></td><td>教学活动（教学查房周三下午 16:00 陈志远主持全体住院医；小讲课周五晨会轮流主讲）</td></tr>'
+            '<tr><td><b>一线</b></td><td>病房白班（周一至周五总住院承担，周末其他人轮值；浅蓝底）</td></tr>'
+            '<tr><td><b>夜班</b></td><td>病房夜班（周日至周四总住院，深蓝底白字；深蓝边框=总住院连续在院段；周五/周六其他人轮值）</td></tr>'
+            '<tr><td><b>急诊</b></td><td>急诊夜班（医生全科轮转，橙底，不与本人当日一线/夜班重复）</td></tr>'
+            '<tr><td><b>二线</b></td><td>备呼二线听班（主治以上按周轮值，一次值一周、每周 1 人；独立粉底行「备呼二线」，每格显示当日二线姓名；值二线当周门诊/手术照常，本人行正常显示门诊/手术）</td></tr>'
+            '<tr><td><b>早班 / 小夜 / 大夜</b></td><td>护理 APN 三班倒（浅绿=早班 08:00–16:00；中绿=小夜 16:00–24:00；深绿=大夜 24:00–次日 08:00）</td></tr>'
+            '<tr><td><b>跟台 / 跟诊 / 助教</b></td><td>医助跟随医疗组（手术日跟台、门诊日跟诊、教学日助教；浅棕底）</td></tr>'
+            '<tr><td><b>米底色</b></td><td>工作日无特殊班 = 组内管床 / 上手术（逻辑上不排，仅着色展示，格内无字）</td></tr>'
+            '<tr><td><b>休息</b></td><td>周休（浅灰底斜纹；总住院默认周六强制休息）</td></tr>'
+            '<tr><td><b>年假 / 育儿 / 病假 / 事假 / 婚假 / 产假 / 学习</b></td><td>已批休假（浅黄底两字，按假种；读取请休假模块已批准假期）</td></tr>'
+            '<tr><td><b>外出</b></td><td>公务外出（浅青底；读取公务外出登记）</td></tr>'
+            '<tr><td><b>支援</b></td><td>对口支援派驻（整行浅金底；支援中不进入排班网格，在网格上方金色条展示，看板/步骤一同步）</td></tr>'
+            '</table>'
+            '<div class="small-note">排班规则：固定班不参与轮转；总住院（赵子豪）固定段：周一至周五「一线」+ 周日至周四「夜班」（连续在院 5 天，周六强制休息，深色边框高亮）；'
+            '周五「夜班」、周六「一线」「夜班」由其他医生轮值；二线独立行按周轮值；孙晓萌不单独值夜班/急诊一线，须有二线听班；'
+            '夜班后强制休 24 小时、连续夜班上限 2 个、周工时上限 50 小时（可在规则配置调整）；人工调整实时校验，违反规则黄字警告，可选择「强制排班」填写理由后生效并留痕；第 3 步会故意生成 3 处预设违规：'
+            '① 杨柳连续大夜 3 个 ② 徐丽丽单独大夜无带教 ③ 郑凯文手术日与固定门诊冲突；教学查房周三下午与医疗一组手术日互斥自动提示。</div></div>'
+        )
+        html(_help_html)
+
+    # ---- 排班设置 / 规则配置 ----
+    with st.expander("排班设置（固定班：门诊半天 / 手术日按组 / 教学活动）", expanded=False):
+        if not _is_appr:
+            html('<div class="info-box">排班设置由审核人（科主任 / 护士长）维护；当前为只读展示。</div>')
+        _tabs = st.tabs(["固定门诊（半天）", "手术日（医疗组）", "教学活动"])
+        with _tabs[0]:
+            _cl = ssm.list_clinics()
+            if _cl:
+                _rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>" % (
+                    esc(c["person_name"]), esc(c["weekday_label"]), esc(c["half_day"]), esc(c.get("group_name") or ""),
+                    (('<span class="small-note">%s</span>' % ("") ))) for c in _cl)
+                _del_btns = []
+                for c in _cl:
+                    if _is_appr:
+                        if st.button("删除：%s %s %s" % (c["person_name"], c["weekday_label"], c["half_day"]),
+                                     key="btn_ss_clinic_del_%d" % c["id"]):
+                            _r = ssm.delete_clinic(c["id"], op())
+                            set_flash("success" if _r.get("ok") else "error", "已删除固定门诊并留痕。" if _r.get("ok") else (_r.get("msg") or "失败"))
+                            st.rerun()
+                html('<table class="simple"><tr><th>医生</th><th>星期</th><th>时段</th><th>组别</th></tr>%s</table>' % _rows)
+            else:
+                st.caption("暂无固定门诊。")
+            if _is_appr:
+                rc1, rc2, rc3, rc4 = st.columns([1.3, 1.0, 1.0, 1.0])
+                _doc_names = [p["name"] for p in db.get_persons() if p.get("category") == "医生" and p.get("status") == "在岗"]
+                _rp = rc1.selectbox("医生", _doc_names, key="ss_clinic_person")
+                _rw = rc2.selectbox("星期", list(range(7)), format_func=lambda x: ssm.WD_CN[x], key="ss_clinic_wd")
+                _rh = rc3.selectbox("时段", ["上午", "下午", "全天"], key="ss_clinic_half")
+                rc4.write(""); rc4.write("")
+                if rc4.button("新增固定门诊", key="btn_ss_clinic_add", use_container_width=True):
+                    _pp = db.get_person_by_name(_rp)
+                    _r = ssm.add_clinic(_pp["id"] if _pp else 0, _rw, _rh, op())
+                    set_flash("success" if _r.get("ok") else "error", "已新增固定门诊并留痕。" if _r.get("ok") else (_r.get("msg") or "失败"))
+                    st.rerun()
+        with _tabs[1]:
+            _sg = ssm.list_surgeries()
+            if _sg:
+                _rows = "".join("<tr><td>%s</td><td>%s</td></tr>" % (esc(s["group_name"]), esc(s["weekday_label"])) for s in _sg)
+                html('<table class="simple"><tr><th>医疗组</th><th>手术日</th></tr>%s</table>' % _rows)
+                if _is_appr:
+                    for s in _sg:
+                        if st.button("删除：%s %s" % (s["group_name"], s["weekday_label"]), key="btn_ss_surgery_del_%d" % s["id"]):
+                            _r = ssm.delete_surgery(s["id"], op())
+                            set_flash("success" if _r.get("ok") else "error", "已删除手术日模板并留痕。" if _r.get("ok") else (_r.get("msg") or "失败"))
+                            st.rerun()
+            else:
+                st.caption("暂无手术日模板。")
+            if _is_appr:
+                sc1, sc2, sc3 = st.columns([1.2, 1.2, 1.0])
+                _sgp = sc1.selectbox("医疗组", ["医疗一组", "医疗二组"], key="ss_surgery_group")
+                _swd = sc2.selectbox("星期", list(range(7)), format_func=lambda x: ssm.WD_CN[x], key="ss_surgery_wd")
+                sc3.write(""); sc3.write("")
+                if sc3.button("新增手术日模板", key="btn_ss_surgery_add", use_container_width=True):
+                    _r = ssm.add_surgery(_sgp, _swd, op())
+                    set_flash("success" if _r.get("ok") else "error", "已新增手术日模板并留痕。" if _r.get("ok") else (_r.get("msg") or "失败"))
+                    st.rerun()
+        with _tabs[2]:
+            _teach = ssm.list_teaching_activities()
+            if _teach:
+                _rows = "".join("<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%.1f</td></tr>" % (
+                    esc(t.get("name") or ""), esc(ssm.WD_CN[int(t.get("weekday") or 0)]), esc(t.get("half_day") or ""),
+                    esc(t.get("time_label") or ""), esc(t.get("host_name") or ""), esc(t.get("participants") or ""), float(t.get("hours") or 0)) for t in _teach)
+                html('<table class="simple"><tr><th>教学活动</th><th>星期</th><th>时段</th><th>时间</th><th>主持/主讲</th><th>参加人员</th><th>课时</th></tr>%s</table>' % _rows)
+                if _is_appr:
+                    for t in _teach:
+                        if st.button("删除教学活动：%s %s %s" % (t.get("name") or "", ssm.WD_CN[int(t.get("weekday") or 0)], t.get("half_day") or ""),
+                                     key="btn_ss_teach_del_%d" % t["id"]):
+                            _r = ssm.delete_teaching_activity(t["id"], op())
+                            set_flash("success" if _r.get("ok") else "error", "已删除教学活动模板并留痕。" if _r.get("ok") else (_r.get("msg") or "失败"))
+                            st.rerun()
+            else:
+                st.caption("暂无教学活动模板。")
+            if _is_appr:
+                tc1, tc2, tc3, tc4 = st.columns([1.3, 1.0, 1.0, 1.2])
+                _tname = tc1.text_input("教学活动名称", key="ss_teach_name", placeholder="例如：疑难病例讨论")
+                _twd = tc2.selectbox("星期", list(range(7)), format_func=lambda x: ssm.WD_CN[x], key="ss_teach_wd")
+                _thalf = tc3.selectbox("时段", ["上午", "下午", "全天"], key="ss_teach_half")
+                _thost = tc4.text_input("主持/主讲", key="ss_teach_host", placeholder="例如：陈志远 / 轮流主讲")
+                tc5, tc6, tc7, tc8 = st.columns([1.6, 1.1, 1.6, 1.1])
+                _ttime = tc5.text_input("时间说明", key="ss_teach_time", placeholder="例如：16:00 / 晨会 15 分钟")
+                _thours = tc6.number_input("课时", min_value=0.5, max_value=8.0, value=1.0, step=0.5, format="%.1f", key="ss_teach_hours")
+                _tpart = tc7.text_input("参加人员", key="ss_teach_part", placeholder="例如：全体住院医")
+                tc8.write(""); tc8.write("")
+                if tc8.button("新增教学活动", key="btn_ss_teach_add", use_container_width=True):
+                    _r = ssm.add_teaching_activity({"name": _tname, "weekday": _twd, "half_day": _thalf, "time_label": _ttime,
+                                                    "host_name": _thost, "participants": _tpart, "hours": _thours}, op())
+                    set_flash("success" if _r.get("ok") else "error", "已新增教学活动模板并留痕。" if _r.get("ok") else (_r.get("msg") or "失败"))
+                    st.rerun()
+
+    with st.expander("规则配置（可视化可调 · 保存后回到第 3 步重新生成草稿生效）", expanded=False):
+        _cfg = ssm.get_config()
+        with st.form("ss_rule_form"):
+            q1, q2, q3 = st.columns(3)
+            f_streak = q1.number_input("连续夜班上限（个，默认 2）", min_value=1, max_value=7, value=int(_cfg.get("max_night_streak", 2)), step=1, key="rc_streak")
+            f_hours = q2.number_input("周工时上限（小时，默认 50）", min_value=24, max_value=84, value=int(_cfg.get("weekly_hours_limit", 50)), step=1, key="rc_hours")
+            f_sl = q3.number_input("二线轮值间隔（周，默认每人间隔 ≥2 周再轮）", min_value=1, max_value=8, value=int(_cfg.get("second_line_interval_weeks", 2)), step=1, key="ss_rule_sl")
+            q4, q5, q6 = st.columns(3)
+            f_crd = q4.number_input("总住院连续在院天数（默认 5 天）", min_value=1, max_value=7, value=int(_cfg.get("chief_resident_days", 5)), step=1, key="ss_rule_cr_days")
+            f_crr = q5.selectbox("总住院休息日（默认周六）", list(range(7)), index=int(_cfg.get("chief_resident_rest_weekday", 5)) % 7,
+                                 format_func=lambda x: ssm.WD_CN[x], key="ss_rule_cr_rest")
+            f_rest = q6.checkbox("夜班后强制休 24 小时", value=bool(_cfg.get("rest_after_night", True)), key="rc_rest")
+            q7, q8, q9 = st.columns(3)
+            f_sun = q7.checkbox("孙晓萌不单独值夜班/急诊一线，须有二线听班", value=bool(_cfg.get("sun_needs_second_line", True)), key="rc_sun")
+            f_n2 = q8.checkbox("护理每组每班至少 1 名 N2 及以上在岗（每日 A/P/N 合计每组≥1 名 N2+）", value=bool(_cfg.get("n2_daily_coverage", True)), key="rc_n2")
+            f_n0 = q9.checkbox("徐丽丽（N0）大夜须同组 N2 以上带教", value=bool(_cfg.get("n0_night_needs_n2", True)), key="rc_n0")
+            q10, q11, q12 = st.columns(3)
+            f_mutex = q10.checkbox("门诊 / 手术 / 教学互斥校验", value=bool(_cfg.get("surgery_clinic_mutex", True)), key="rc_mutex")
+            f_att_late = q11.number_input("上班迟到阈值（分钟，默认 15）", min_value=1, max_value=60, value=int(_cfg.get("att_late_threshold", 15)), step=1, key="rc_att_late")
+            f_att_early = q12.number_input("下班早退阈值（分钟，默认 15）", min_value=1, max_value=60, value=int(_cfg.get("att_early_threshold", 15)), step=1, key="rc_att_early")
+            q13, q14, q15 = st.columns(3)
+            f_marriage = q13.number_input("婚假天数（一次性，默认 15 天，可按属地政策调整）", min_value=0, max_value=60, value=int(_cfg.get("leave_marriage_days", 15)), step=1, key="rc_marriage_days")
+            f_parental = q14.number_input("育儿假每孩每年天数（默认 10 天，参数可调）", min_value=0, max_value=60, value=int(_cfg.get("leave_parental_days_per_child", 10)), step=1, key="rc_parental_days")
+            f_parental_age = q15.number_input("育儿假子女年龄上限（周岁，默认 3）", min_value=1, max_value=18, value=int(_cfg.get("leave_parental_child_age_max", 3)), step=1, key="rc_parental_age")
+            st.caption("规则保存后：第 3 步重新点击「生成轮班草稿」即按新规则生效；第 4 步实时校验同步使用新规则；考勤阈值修改后自动重算当月考勤判定。")
+            _saved = st.form_submit_button("保存规则配置")
+            if _saved:
+                _res = ssm.update_config({
+                    "max_night_streak": f_streak, "weekly_hours_limit": f_hours, "second_line_interval_weeks": f_sl,
+                    "chief_resident_days": f_crd, "chief_resident_rest_weekday": f_crr,
+                    "rest_after_night": f_rest, "sun_needs_second_line": f_sun,
+                    "n2_daily_coverage": f_n2, "n0_night_needs_n2": f_n0, "surgery_clinic_mutex": f_mutex,
+                    "att_late_threshold": f_att_late, "att_early_threshold": f_att_early,
+                    "leave_marriage_days": f_marriage, "leave_parental_days_per_child": f_parental,
+                    "leave_parental_child_age_max": f_parental_age,
+                }, op())
+                if _res.get("ok"):
+                    _msg = "规则配置已保存并留痕（变更 %d 项）；请回到第 3 步重新生成草稿使排班新规则生效。" % len(_res.get("changes") or [])
+                    if int(f_att_late) != int(_cfg.get("att_late_threshold", 15)) or int(f_att_early) != int(_cfg.get("att_early_threshold", 15)):
+                        try:
+                            attendance.rejudge_month(db.current_month(), op(), log=True)
+                            _msg += "已按新阈值重算当月考勤判定。"
+                        except Exception:
+                            pass
+                    set_flash("success", _msg)
                 else:
-                    _sres = biweek.import_surgery_plan(_sp_up.name, _sp_up.getvalue(), op())
-                    ss["surg_plan_result"] = _sres
-                    if _sres.get("ok"):
-                        set_flash("success", "手术排台表已导入：%s；有效导入 %d 条，跳过 %d 条。" % (
-                            _sres.get("file_type") or "", int(_sres.get("imported") or 0), len(_sres.get("errors") or [])))
-                    else:
-                        set_flash("error", _sres.get("msg") or "导入失败")
+                    set_flash("error", _res.get("msg") or "保存失败")
                 st.rerun()
-            _sp_res = ss.pop("surg_plan_result", None)
-            if isinstance(_sp_res, dict):
-                if _sp_res.get("ok"):
-                    html('<div class="ok-box">手术排台表导入完成（%s）：有效导入 <b>%d</b> 条，跳过 <b>%d</b> 条。</div>' % (
-                        esc(_sp_res.get("file_type") or ""), int(_sp_res.get("imported") or 0), len(_sp_res.get("errors") or [])))
+
+    # ---- 第 1 步：可用性确认 ----
+    st.divider()
+    st.markdown("### 第 1 步 可用性确认")
+    _ents = data.get("availability") or ssm.availability_entries(month)
+    _cnt_y = len(_ents)
+    html('<div class="info-box">排班周期：<b>%s ~ %s</b>。不可用/不排班清单共 <b>%d</b> 条（读取请休假已批准假期、公务外出登记、派遣支援派出/支援中状态）。</div>' % (
+        month + "-01", data["dates"][-1] if data["dates"] else month + "-28", _cnt_y))
+    if _ents:
+        _arows = "".join('<tr><td>%s</td><td>%s · %s</td><td>%s</td><td>%s</td><td>%s ~ %s（%d 天）</td><td>%s</td></tr>' % (
+            esc(e["person_name"]), esc(e.get("category") or ""), esc(e.get("group_name") or ""),
+            badge(e.get("label") or "休假", "yellow" if e.get("label") in ("年假", "育儿") else ("blue" if e.get("label") == "外出" else "grey")),
+            esc(e.get("reason") or ""), esc(e.get("start_date") or ""), esc(e.get("end_date") or ""), int(e.get("days") or 0),
+            esc(e.get("source") or "")) for e in _ents)
+        html('<table class="simple"><tr><th>姓名</th><th>类别 · 组别</th><th>类型</th><th>原因</th><th>不可排班时段</th><th>来源</th></tr>%s</table>' % _arows)
+        _labels = [e.get("label") for e in _ents]
+        for _lab, _need in (("年假", "年假"), ("外出", "外出"), ("育儿", "育儿"), ("支援", "支援")):
+            if _need not in _labels:
+                html('<div class="warn-box">提示：预置「%s」类可用性未出现在本周期清单中，请检查请假/外出/支援登记。</div>' % esc(_lab))
+    else:
+        html('<div class="ok-box">本周期没有不可用人员登记。</div>')
+    _a1, _a2 = st.columns([1.5, 2.5])
+    if int(flow.get("availability_confirmed") or 0):
+        with _a1:
+            html('<div class="ok-box">已确认可用性（%s · %s），可进入第 2 步。</div>' % (esc(flow.get("availability_confirmed_by") or "—"), esc(flow.get("availability_confirmed_at") or "—")))
+    elif _can_manage:
+        if _a1.button("确认人员可用性并进入第 2 步", type="primary", key="btn_ss_avail_confirm", use_container_width=True):
+            _res = ssm.confirm_availability(month, op())
+            set_flash("success", "已确认人员可用性：不可排班 %d 条；进入第 2 步固定班套入。" % _res.get("count", 0))
+            st.rerun()
+    else:
+        _a1.caption("可用性确认由排班负责人（科主任 / 护士长 / 授权排班人）办理。")
+    with st.expander("临时调整：新增公务外出 / 长期状态登记（未确认前可调整，已发布后可触发调班）", expanded=False):
+        if _is_appr:
+            _opts_p = [p["name"] for p in db.get_persons() if p.get("status") == "在岗"]
+            ac1, ac2, ac3, ac4 = st.columns([1.2, 1.1, 1.1, 1.1])
+            _ao_p = ac1.selectbox("人员", _opts_p, key="ss_avail_out_person")
+            _ao_t = ac2.selectbox("外出类型", ["外出开会", "外出学习", "公务出差", "其他公务外出"], key="ss_avail_out_type")
+            _mdates = [db.parse_date(x) for x in data["dates"]]
+            _ao_s = ac3.date_input("开始日期", value=_mdates[0] if _mdates else date.today(), key="ss_avail_out_start")
+            _ao_e = ac4.date_input("结束日期", value=_mdates[0] if _mdates else date.today(), key="ss_avail_out_end")
+            _ao_d = st.text_input("外出说明（可选）", key="ss_avail_out_detail")
+            if st.button("登记公务外出", key="btn_ss_avail_out_add"):
+                _pp = db.get_person_by_name(_ao_p)
+                _or = ssm.add_outing_record(_pp["id"] if _pp else 0, _ao_t, _ao_s, _ao_e, _ao_d, op())
+                if _or.get("ok"):
+                    set_flash("success", "已登记公务外出：%s %s~%s；冲突 %d 处，生成待替班缺口 %d 个。" % (
+                        _ao_p, _ao_s.isoformat(), _ao_e.isoformat(), len(_or.get("conflicts") or []), int(_or.get("gaps") or 0)))
+                    if not status == "published":
+                        ssm._set_flow(month, availability_confirmed=0, fixed_applied=0, duty_generated=0, step=1)
+                    st.rerun()
                 else:
-                    html('<div class="err-box">%s</div>' % esc(_sp_res.get("msg") or "导入失败"))
-                for _er in (_sp_res.get("errors") or [])[:20]:
-                    html('<div class="warn-box">第 %s 行 %s：%s</div>' % (
-                        esc(str(_er.get("row") or "")), esc(_er.get("name") or ""), esc(_er.get("reason") or "")))
-            _cur_plan = biweek.list_surgery_plan()
-            if _cur_plan:
-                st.caption("已上传手术排台 %d 条，将在生成智能排班时自动应用。" % len(_cur_plan))
-    tab_bw, tab_month = st.tabs(["双周排班（主）", "月度排班（考勤 / 绩效口径）"])
-    with tab_bw:
-        render_biweek_section()
-    with tab_month:
-        render_monthly_section()
+                    set_flash("error", _or.get("msg") or "登记失败")
+                    st.rerun()
+        else:
+            html('<div class="info-box">公务外出登记由审核人办理。</div>')
+
+    # ---- 第 2 步：固定班套入 ----
+    st.divider()
+    st.markdown("### 第 2 步 固定班套入（门诊半天 / 手术日 / 教学）")
+    _fs = data.get("fixed_summary") or {}
+    _cl0 = ssm.list_clinics(); _sg0 = ssm.list_surgeries(); _tg0 = ssm.list_teaching_activities()
+    html('<div class="small-note">固定班（一次设定长期生效，不参与轮转）：门诊半天 %d 条 · 医疗组手术日 %d 条 · 教学活动 %d 条。人工可改：见上方「排班设置」；改完重新套入。</div>' % (
+        len(_cl0), len(_sg0), len(_tg0)))
+    _fprep = ssm._prepare_fixed(month) if _cl0 or _sg0 or _tg0 else {"fixed_summary": {"clinics": [], "surgeries": [], "teachings": []}, "notices": []}
+    _fsum = _fprep["fixed_summary"]
+    _f1, _f2 = st.columns(2)
+    with _f1:
+        _c_txt = "；".join("%s %s%s" % (c["person_name"], c["weekday_label"], c["half_day"]) for c in _fsum.get("clinics") or []) or "无"
+        _s_txt = "；".join("%s %s" % (s["group_name"], s["weekday_label"]) for s in _fsum.get("surgeries") or []) or "无"
+        html('<div class="ss-setting-box"><b>固定门诊（半天）</b><div class="small-note">%s</div><b>手术日（按医疗组）</b><div class="small-note">%s</div></div>' % (esc(_c_txt), esc(_s_txt)))
+    with _f2:
+        _t_txt = "；".join("%s %s%s%s" % (t.get("name") or "", t["weekday_label"], ("·" + t.get("time_label") or "") if t.get("time_label") else "", " " + t.get("half_day") or "") for t in _fsum.get("teachings") or []) or "无"
+        html('<div class="ss-setting-box"><b>教学活动</b><div class="small-note">%s</div><div class="small-note">教学查房：周三下午 16:00 陈志远主持，全体住院医参加；小讲课：周五晨会轮流主讲；与手术日互斥校验（周三下午有手术的组自动提示冲突）。</div></div>' % esc(_t_txt))
+    if not int(flow.get("availability_confirmed") or 0):
+        html('<div class="info-box">请先完成第 1 步：可用性确认，再套入固定班。</div>')
+    elif status == "published":
+        html('<div class="info-box">该月排班已发布：固定班已套入，不可重新套入（如需改班请用第 4 步人工调整/调班申请并留痕）。</div>')
+    elif _can_manage:
+        if st.button("套入固定班模板（门诊 / 手术日 / 教学 / 总住院固定段）", type="primary", key="btn_ss_fixed_apply"):
+            _rf = ssm.apply_fixed_layer(month, op())
+            if _rf.get("ok"):
+                _fsm = _rf.get("fixed_summary") or {}
+                set_flash("success", "已套入固定班：门诊班 %d 条、手术日 %d 条、教学活动 %d 条；已生成固定班底稿，请进入第 3 步生成轮班草稿。" % (
+                    len(_fsm.get("clinics") or []), len(_fsm.get("surgeries") or []), len(_fsm.get("teachings") or [])))
+            else:
+                set_flash("error", _rf.get("msg") or "套入失败")
+            st.rerun()
+    if int(flow.get("fixed_applied") or 0):
+        html('<div class="ok-box">固定班已套入（%s · %s）。总住院（赵子豪）固定段已按规则生成：周一至周五「一线」+ 周日至周四「夜班」、周六强制休息（深色边框高亮）。</div>' % (
+            esc(flow.get("fixed_by") or "—"), esc(flow.get("fixed_at") or "—")))
+    for n in _fprep.get("notices") or []:
+        html('<div class="warn-box"><b>教学互斥提示：</b>%s</div>' % esc(n.get("message") or ""))
+
+    # ---- 第 3 步：轮班生成 ----
+    st.divider()
+    st.markdown("### 第 3 步 轮班生成（总住院固定段 → 一线/夜班轮值 → 急诊轮转 → 二线按周 → 护士 APN → 医助）")
+    if not int(flow.get("fixed_applied") or 0):
+        html('<div class="info-box">请先完成第 2 步：固定班套入。</div>')
+    elif status == "published":
+        html('<div class="info-box">该月排班已发布，不可重新生成草稿。</div>')
+    elif _can_manage:
+        if st.button("生成轮班草稿（含 3 处预设违规演示）", type="primary", key="btn_ss_rotate_generate"):
+            _rg = ssm.generate_rotation(month, op())
+            if _rg.get("ok"):
+                set_flash("success", "已生成轮班草稿：违规 %d 处（含 3 处预设演示点：①杨柳连续大夜 ②徐丽丽单独大夜无带教 ③郑凯文手术日与门诊冲突）。" % len(_rg.get("violations") or []))
+            else:
+                set_flash("error", _rg.get("msg") or "生成失败")
+            st.rerun()
+    _val = ssm.validate_month(month) if data["cells"] else {"violations": [], "notices": []}
+    _vs = _val.get("violations") or []
+    _ns = _val.get("notices") or []
+    if data["cells"]:
+        _unf = [v for v in _vs if not v.get("forced")]
+        _frc = [v for v in _vs if v.get("forced")]
+        html('<div style="margin:6px 0 4px 0;font-size:14px;">当前校验：违规 <b style="color:#ff7b8b;">%d</b> 处（未处理 %d / 已强制 %d）；教学互斥提示 %d 项。</div>' % (
+            len(_vs), len(_unf), len(_frc), len(_ns)))
+        for i, v in enumerate(_vs):
+            _cls = "card" + (" card-ok" if v.get("forced") else " card-danger")
+            _tag = badge("已强制", "yellow") if v.get("forced") else badge("未处理", "red")
+            _extra = ('<div class="small-note">强制理由：%s（%s）</div>' % (esc(v.get("forced_reason") or ""), esc(v.get("forced_by") or ""))) if v.get("forced") else ""
+            _cc1, _cc2 = st.columns([5.0, 1.35])
+            with _cc1:
+                html('<div class="%s" style="border-left:4px solid %s;"><b>%s %s</b>　%s　%s<br/><span style="font-size:13px;">%s</span>%s</div>' % (
+                    _cls, ("#ffb347" if v.get("forced") else "#ff4d5e"), _tag, esc(v.get("rule_name") or ""), esc(v.get("person_name") or ""),
+                    esc("、".join(rules.fmt_md(x) for x in (v.get("dates") or []))), esc(v.get("message") or ""), _extra))
+            with _cc2:
+                _pid_v = v.get("person_id")
+                _ds_v = v.get("date") or ((v.get("dates") or [""])[0])
+                if _pid_v is not None:
+                    st.button("点击定位", key="btn_ss_viol_loc_%d" % i, on_click=_ss_locate_cb,
+                              args=(v.get("person_name") or "", _ds_v, _pid_v), use_container_width=True)
+        for j, n in enumerate(_ns):
+            html('<div class="warn-box"><b>教学冲突提示：</b>%s</div>' % esc(n.get("message") or ""))
+    else:
+        html('<div class="info-box">完成第 1~3 步后生成轮班草稿；校验将自动标红 3 处预设违规并支持点击定位。</div>')
+
+    # ---- 第 4 步：人工调整 ----
+    st.divider()
+    st.markdown("### 第 4 步 人工调整（选择格子改班，支持半天粒度；实时校验，违规可强制并留痕）")
+    if not data["cells"]:
+        html('<div class="info-box">生成轮班草稿后可在此人工调整排班。</div>')
+    else:
+        _av_entries = data.get("availability") or []
+        if _av_entries:
+            _grey_txt = "；".join("%s %s（%s %s~%s）" % (e["person_name"], e.get("label") or "休假", e.get("reason") or "",
+                                                       (e.get("start_date") or "")[5:], (e.get("end_date") or "")[5:]) for e in _av_entries)
+            html('<div class="ss-unavail-grey"><b>已休假 / 外出 / 支援人员（灰显，不可排班，已注明原因）：</b>%s</div>' % esc(_grey_txt))
+        _in_names = [p["name"] for p in data["in_pool"]]
+        _fdates = data["dates"]
+        if ss.get("ss_edit_person") not in _in_names:
+            ss["ss_edit_person"] = _in_names[0] if _in_names else ""
+        if ss.get("ss_edit_date") not in _fdates:
+            ss["ss_edit_date"] = _fdates[0] if _fdates else ""
+        _slots = ["上午", "下午", "夜间", "全天"]
+        if ss.get("ss_edit_slot") not in _slots:
+            ss["ss_edit_slot"] = "全天"
+        _sel_p = next((p for p in data["in_pool"] if p["name"] == ss.get("ss_edit_person")), data["in_pool"][0] if data["in_pool"] else None)
+        _shift_opts = ssm.edit_shift_options(_sel_p["category"] if _sel_p else "医生").get(ss.get("ss_edit_slot"), ["默认"])
+        if ss.get("ss_edit_shift") not in _shift_opts:
+            ss["ss_edit_shift"] = _shift_opts[0]
+        e1, e2, e3, e4 = st.columns([1.25, 1.15, 0.95, 1.25])
+        _ep = e1.selectbox("人员", _in_names, key="ss_edit_person")
+        _ed = e2.selectbox("日期", _fdates, key="ss_edit_date", format_func=lambda x: "%s（%s）" % (rules.fmt_md(x), ssm.WD_CN[db.parse_date(x).weekday()]))
+        _es = e3.selectbox("时段（半天粒度）", _slots, key="ss_edit_slot")
+        _psel = next((p for p in data["in_pool"] if p["name"] == _ep), None)
+        _new_opts = ssm.edit_shift_options(_psel["category"] if _psel else "医生").get(_es, ["默认"])
+        if ss.get("ss_edit_shift") not in _new_opts:
+            ss["ss_edit_shift"] = _new_opts[0]
+        _en = e4.selectbox("新班次", _new_opts, key="ss_edit_shift")
+        # 可用性灰显提示
+        _sel_av = next((e for e in _av_entries if e["person_id"] == (_psel["id"] if _psel else 0) and _ed in (e.get("overlap_dates") or [])), None)
+        if _sel_av is not None:
+            html('<div class="ss-unavail-grey"><b>灰显不可排班：</b>%s %s 当日为「%s」（%s，%s），已注明原因；请先调整/撤销登记后再排班。</div>' % (
+                esc(_ep), esc(rules.fmt_md(_ed)), esc(_sel_av.get("label") or "休假"), esc(_sel_av.get("reason") or ""), esc(_sel_av.get("source") or "")))
+        else:
+            _pv = ssm.preview_edit(month, _psel["id"] if _psel else 0, _ed, _es, _en) if _psel else {"ok": False, "msg": "无人员"}
+            if not _pv.get("ok"):
+                html('<div class="info-box">%s</div>' % esc(_pv.get("msg") or "无法预览"))
+            elif not _pv.get("relevant"):
+                html('<div class="ok-box">实时校验通过：%s %s %s：%s → %s；无新增违规。</div>' % (
+                    esc(_ep), esc(rules.fmt_md(_ed)), esc(_es), esc(_pv.get("old") or "—"), esc(_en)))
+                if st.button("保存修改（校验通过）", type="primary", key="btn_ss_edit_save"):
+                    _er = ssm.apply_edit(month, _psel["id"], _ed, _es, _en, op(), forced=False)
+                    if _er.get("ok"):
+                        set_flash("success", "已保存人工调整：%s %s %s %s → %s（已留痕）。" % (_ep, rules.fmt_md(_ed), _es, _er.get("old"), _en))
+                    else:
+                        set_flash("error", _er.get("msg") or "保存失败")
+                    st.rerun()
+            else:
+                _vmsg = "；".join(v.get("message") or "" for v in _pv["relevant"][:5])
+                html('<div class="warn-box"><b>实时校验（黄字警告）：</b>修改后将新增/涉及 %d 处违规：%s</div>' % (
+                    len(_pv["relevant"]), esc(_vmsg)))
+                _frz = st.text_input("强制排班理由（必填，将留痕）", key="ss_force_reason", placeholder="例如：科室研究决定，周末应急调整")
+                if st.button("强制排班（填写理由后生效并留痕）", type="primary", key="btn_ss_edit_force"):
+                    if not (_frz or "").strip():
+                        set_flash("error", "强制排班必须填写理由。")
+                    else:
+                        _er = ssm.apply_edit(month, _psel["id"], _ed, _es, _en, op(), forced=True, reason=_frz.strip())
+                        if _er.get("ok"):
+                            set_flash("success", "已强制排班并留痕：%s %s %s %s → %s（理由：%s）。" % (
+                                _ep, rules.fmt_md(_ed), _es, _er.get("old"), _en, _frz.strip()))
+                            clear_widget_state("ss_force_reason")
+                        else:
+                            set_flash("error", _er.get("msg") or "强制排班失败")
+                    st.rerun()
+        if ss.get("ss_selected"):
+            _spid, _sds = ss.get("ss_selected")
+            _spn = next((p["name"] for p in data["persons"] if p["id"] == _spid), "—")
+            html('<div class="small-note">已定位格子：<b>%s</b> %s（可在上方调整控件直接改班；网格中该格高亮显示）。</div>' % (esc(_spn), esc(rules.fmt_md(_sds))))
+        # 人工调整留痕
+        st.markdown("#### 人工调整留痕（谁 / 何时 / 原值→新值 / 理由）")
+        _all_logs = db.get_logs(module="排班")
+        _mod_logs = [l for l in _all_logs if (l.get("action") or "") in ("排班人工调整", "排班人工调整（强制）", "调班申请（双人互换）", "调班申请（双人互换·强制）")
+                     and month in (l.get("target") or "")]
+        if not _mod_logs:
+            st.caption("本月暂无人工调整 / 调班留痕。")
+        else:
+            for _l in _mod_logs[:12]:
+                html('<div class="card" style="padding:7px 11px;margin-bottom:5px;"><b>%s</b> %s　%s　%s → <b>%s</b>　<span class="small-note">%s</span>%s<div class="small-note">%s</div></div>' % (
+                    esc(_l.get("ts") or ""), badge("强制" if int(_l.get("forced") or 0) == 1 else "人工调整", "yellow" if int(_l.get("forced") or 0) == 1 else "green"),
+                    esc(_l.get("operator") or ""), esc(_l.get("old_value") or ""), esc(_l.get("new_value") or ""),
+                    esc(_l.get("target") or ""), ("　理由：" + esc(_l.get("reason") or "")) if _l.get("reason") else "",
+                    esc(_l.get("detail") or "")))
+
+    # ---- 第 5 步：发布与确认 ----
+    st.divider()
+    st.markdown("### 第 5 步 发布：正式排班与全员确认追踪")
+    if not int(flow.get("duty_generated") or 0):
+        html('<div class="info-box">请先完成第 3 步生成轮班草稿。</div>')
+    elif status != "published":
+        if _is_appr:
+            if st.button("发布正式排班（锁定并推送全员确认）", type="primary", key="btn_ss_publish"):
+                _pr = ssm.publish_month(month, op())
+                if _pr.get("ok"):
+                    set_flash("success", "已发布 %s 正式排班：已推送 %d 人确认；未处理违规 %d 处、已强制 %d 处。" % (
+                        month, _pr.get("persons", 0), _pr.get("unresolved", 0), _pr.get("forced", 0)))
+                else:
+                    set_flash("error", _pr.get("msg") or "发布失败")
+                st.rerun()
+        else:
+            html('<div class="info-box">正式排班发布由科主任 / 护士长办理。</div>')
+    else:
+        _cs = ssm.confirm_summary(month)
+        html('<div class="info-box">%s 排班已发布：已确认 <b>%d</b> 人 · 未确认 <b>%d</b> 人（共 %d 人）。发布人：%s。</div>' % (
+            esc(month), len(_cs["confirmed"]), len(_cs["pending"]), _cs["total"],
+            esc((sch.get_month_meta(month) or {}).get("published_by") or "—")))
+        _crows = "".join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+            esc(c["name"]), esc(c["category"]), esc(c.get("group_name") or ""),
+            badge(c["status"], "green" if c["status"] == "已确认" else "yellow"), esc(c.get("updated_at") or "—")) for c in _cs["confs"])
+        html('<table class="simple"><tr><th>姓名</th><th>类别</th><th>组别</th><th>状态</th><th>确认时间</th></tr>%s</table>' % _crows)
+        _my_pid = int(ss.get("auth_person_id") or 0)
+        _my_name = ss.get("auth_name") or ""
+        _my_conf = next((c for c in _cs["confs"] if int(c["person_id"]) == _my_pid), None)
+        if _my_conf is not None and _my_conf.get("status") != "已确认":
+            if st.button("本人确认排班（%s）" % _my_name, type="primary", key="btn_ss_my_confirm"):
+                ssm.confirm_own(month, _my_pid, op())
+                set_flash("success", "已确认 %s 排班（%s）。" % (month, _my_name))
+                st.rerun()
+        if _is_appr:
+            if st.button("一键提醒未确认人员", key="btn_ss_remind"):
+                _rr = ssm.remind_unconfirmed(month, op())
+                if _rr.get("count", 0) > 0:
+                    set_flash("warning", "已一键提醒 %d 名未确认人员：%s（已留痕）" % (_rr.get("count", 0), "、".join(_rr.get("pending") or [])))
+                else:
+                    set_flash("success", "全部人员均已确认，无需提醒。")
+                st.rerun()
+        else:
+            st.caption("一键提醒未确认人员由审核人办理。")
+        if data["cells"]:
+            export_button(pd.DataFrame(ssm.export_rows(month)), "智能排班表_%s.csv" % month, "btn_ss_export")
+
+        # ---- 发布后联动（请假/替班、临时公务外出、调班申请、支援） ----
+        st.markdown("#### 发布后闭环：请假/替班 · 临时公务外出 · 调班申请（双人互换） · 支援派出")
+        _pgaps = [g for g in leave.list_gaps(status="待替班", month=month) if (g.get("scope") or "月度") == "月度"]
+        if _pgaps:
+            _grows = "".join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                esc(g.get("person_name") or ""), esc(rules.fmt_md(g.get("gap_date") or "")), esc(g.get("shift") or ""),
+                esc(g.get("group_name") or ""), badge(g.get("status") or "待替班", "yellow")) for g in _pgaps[:20])
+            html('<div class="warn-box"><b>发布后请假/外出冲突已生成待替班缺口（%d 个）：</b>由对应负责人确认替班后自动更新排班并重新校验规则（在当前页第4步/请休假页办理）。</div>' % len(_pgaps))
+            html('<table class="simple"><tr><th>请假/外出人员</th><th>日期</th><th>班次</th><th>组别</th><th>状态</th></tr>%s</table>' % _grows)
+        else:
+            html('<div class="small-note">当前月份无待替班缺口；发布后请假/临时公务外出审批通过会自动检测冲突并生成缺口。</div>')
+        if st.button("前往「请休假」办理请假审核 / 替班确认 →", key="btn_ss_goto_leave"):
+            goto("请休假")
+
+        with st.expander("临时公务外出登记（发布后登记 → 自动检测已排班次 → 冲突提醒 → 触发调班流程）", expanded=False):
+            if _is_appr:
+                _pnames = [p["name"] for p in data["in_pool"]]
+                _mdates = [db.parse_date(x) for x in data["dates"]]
+                u1, u2, u3, u4 = st.columns([1.2, 1.2, 1.1, 1.1])
+                _up = u1.selectbox("人员", _pnames, key="ss_out_person")
+                _ut = u2.selectbox("外出类型", ["外出开会", "外出学习", "公务出差", "其他公务外出"], key="ss_out_type")
+                _us = u3.date_input("开始日期", value=_mdates[0] if _mdates else date.today(), key="ss_out_start")
+                _ue = u4.date_input("结束日期", value=_mdates[0] if _mdates else date.today(), key="ss_out_end")
+                _ud = st.text_input("外出说明（可选）", key="ss_out_detail")
+                if st.button("登记临时公务外出（检测冲突）", key="btn_ss_outing_add"):
+                    _upp = db.get_person_by_name(_up)
+                    _or = ssm.add_outing_record(_upp["id"] if _upp else 0, _ut, _us, _ue, _ud, op())
+                    if _or.get("ok"):
+                        set_flash("success", "已登记临时公务外出：%s；检测到已排班冲突 %d 处，生成待替班缺口 %d 个，已触发调班流程。" % (
+                            _up, len(_or.get("conflicts") or []), int(_or.get("gaps") or 0)))
+                    else:
+                        set_flash("error", _or.get("msg") or "登记失败")
+                    st.rerun()
+            else:
+                html('<div class="info-box">临时公务外出登记由审核人办理。</div>')
+
+        st.markdown("**调班申请（双人互换 + 自动合规校验；校验不过可强制并填理由留痕）**")
+        if _is_appr:
+            sw1, sw2, sw3 = st.columns([1.2, 1.2, 1.2])
+            _pnames = [p["name"] for p in data["in_pool"]]
+            if ss.get("ss_swap_a") not in _pnames:
+                ss["ss_swap_a"] = _pnames[0] if _pnames else ""
+            if ss.get("ss_swap_b") not in _pnames:
+                ss["ss_swap_b"] = _pnames[1] if len(_pnames) > 1 else (_pnames[0] if _pnames else "")
+            if ss.get("ss_swap_date") not in data["dates"]:
+                ss["ss_swap_date"] = data["dates"][0] if data["dates"] else ""
+            _sa = sw1.selectbox("甲方人员", _pnames, key="ss_swap_a")
+            _sb = sw2.selectbox("乙方人员", _pnames, key="ss_swap_b")
+            _sd = sw3.selectbox("互换日期", data["dates"], key="ss_swap_date", format_func=lambda x: "%s（%s）" % (rules.fmt_md(x), ssm.WD_CN[db.parse_date(x).weekday()]))
+            _pa = next((p for p in data["in_pool"] if p["name"] == _sa), None)
+            _pb = next((p for p in data["in_pool"] if p["name"] == _sb), None)
+            _spv = ssm.preview_swap(month, _pa["id"] if _pa else 0, _pb["id"] if _pb else 0, _sd) if _pa and _pb else {"ok": False, "msg": "请选择人员"}
+            if not _spv.get("ok"):
+                html('<div class="info-box">%s</div>' % esc(_spv.get("msg") or "无法预览"))
+            else:
+                html('<div class="small-note">互换预览：%s 当日（%s/%s/%s） ⇄ %s 当日（%s/%s/%s）</div>' % (
+                    esc(_sa), esc((_spv.get("old_a") or {}).get("am") or ""), esc((_spv.get("old_a") or {}).get("pm") or ""), esc((_spv.get("old_a") or {}).get("night") or "—"),
+                    esc(_sb), esc((_spv.get("old_b") or {}).get("am") or ""), esc((_spv.get("old_b") or {}).get("pm") or ""), esc((_spv.get("old_b") or {}).get("night") or "—")))
+                if not _spv.get("relevant"):
+                    html('<div class="ok-box">自动合规校验通过：互换无新增违规。</div>')
+                    if st.button("保存调班（校验通过）", type="primary", key="btn_ss_swap_save"):
+                        _sr = ssm.apply_swap(month, _pa["id"], _pb["id"], _sd, op(), forced=False)
+                        set_flash("success" if _sr.get("ok") else "error", ("已保存双人调班并留痕。" if _sr.get("ok") else (_sr.get("msg") or "调班失败")))
+                        st.rerun()
+                else:
+                    html('<div class="warn-box"><b>自动合规校验警告：</b>互换后涉及 %d 处违规：%s</div>' % (
+                        len(_spv["relevant"]), esc("；".join(v.get("message") or "" for v in _spv["relevant"][:5]))))
+                    _swr = st.text_input("强制调班理由（必填，将留痕）", key="ss_swap_reason", placeholder="例如：应急调整，双方同意互换")
+                    if st.button("强制调班（填写理由后生效并留痕）", type="primary", key="btn_ss_swap_force"):
+                        if not (_swr or "").strip():
+                            set_flash("error", "强制调班必须填写理由。")
+                        else:
+                            _sr = ssm.apply_swap(month, _pa["id"], _pb["id"], _sd, op(), forced=True, reason=_swr.strip())
+                            if _sr.get("ok"):
+                                set_flash("success", "已强制双人调班并留痕（理由：%s）。" % _swr.strip())
+                                clear_widget_state("ss_swap_reason")
+                            else:
+                                set_flash("error", _sr.get("msg") or "调班失败")
+                        st.rerun()
+        else:
+            html('<div class="info-box">调班申请审核确认由科主任 / 护士长办理。</div>')
+        if data.get("support_persons"):
+            html('<div class="small-note">支援中人员（%s）已自动退出排班池；派出/期满与人力不足预警请到「派遣支援」页办理。</div>' % esc("、".join(p["name"] for p in data["support_persons"])))
+
+    # ---- 全彩色排班网格（HTML/CSS，图例在上方可点击高亮） ----
+    st.divider()
+    st.markdown("### 排班表（全彩色 HTML/CSS 网格 · 两字简称 · 无空白格）")
+    if not data["cells"]:
+        html('<div class="info-box">完成第 1~3 步后生成全彩色排班网格。</div>')
+    else:
+        st.markdown('<div class="ss-legend-title">图例（点击高亮对应类型格子；再次点击取消）：</div>', unsafe_allow_html=True)
+        _hl = ss.get("ss_highlight") or ""
+        with st.container(key="ss_legend_bar"):
+            _l1 = st.columns(8)
+            for idx, (cat, lab) in enumerate(_SS_LEGEND[:8]):
+                _l1[idx].button(lab, key="ss_leg_%s" % cat, on_click=_ss_leg_cb, args=(cat,),
+                                type="primary" if _hl == cat else "secondary", use_container_width=True)
+            _l2 = st.columns(8)
+            for idx, (cat, lab) in enumerate(_SS_LEGEND[8:]):
+                _l2[idx].button(lab, key="ss_leg_%s" % cat, on_click=_ss_leg_cb, args=(cat,),
+                                type="primary" if _hl == cat else "secondary", use_container_width=True)
+        _g = ssm.get_grid(month) if not data.get("violations") and not data.get("effective") else data
+        if not _g.get("effective"):
+            _g = ssm.get_grid(month)
+        _sel = ss.get("ss_selected")
+        html(_ss_render_grid(_g, highlight=_hl, selected=_sel))
+        html('<div class="small-note">hover 任意格子显示详情浮窗（姓名、班种、时段、规则校验状态）；红框=未处理违规，橙色虚线框=已强制；黄框=当前定位格子；总住院连续在院段深蓝边框高亮。</div>')
 
 
 def _render_old_monthly_ui():

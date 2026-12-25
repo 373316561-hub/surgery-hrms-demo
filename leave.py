@@ -13,8 +13,10 @@ LEAVE_TYPES = ["年假", "病假", "事假", "婚假", "产假/陪产假", "育�
 QUOTA_TYPES = ["年假", "调休", "病假", "事假", "婚假", "产假/陪产假", "育儿假", "学习假"]
 FIXED_BASE = {"病假": 10.0, "事假": 5.0, "产假/陪产假": 158.0, "学习假": 5.0}
 SHIFT_TIME_TEXT = {"A": "A 班 08:00–16:00", "P": "P 班 16:00–24:00", "N": "N 班 24:00–08:00",
-                   "一线": "一线值班（夜班）", "二线": "二线值班（夜班）", "手术日": "手术日", "门诊日": "门诊日",
-                   "跟台": "跟台", "跟诊": "跟诊"}
+                   "一线": "一线（病房白班 08:00–16:00）", "夜班": "夜班（16:00–次日 08:00）",
+                   "急诊": "急诊（16:00–次日 08:00）", "二线": "二线值班（夜班）", "手术日": "手术日", "门诊日": "门诊日",
+                   "跟台": "跟台", "跟诊": "跟诊", "助教": "助教", "早班": "早班 08:00–16:00",
+                   "小夜": "小夜 16:00–24:00", "大夜": "大夜 24:00–08:00"}
 def quota_formula_text(cfg=None):
     """假种与额度说明（婚假/育儿假参数取规则配置，缺省默认 15 / 10 天 / 3 周岁）。"""
     cfg = cfg or {}
@@ -164,10 +166,22 @@ def resolve_targets(person_id, start_date, end_date, month_hint=None):
     targets = []
     period_cache = {}
     month_cache = {}
+    smart_cache = {}
+    try:
+        import smart_schedule as _ss_mod
+    except Exception:
+        _ss_mod = None
     d = start
     while d <= end:
         ds = d.isoformat()
         ym = ds[:7]
+        if _ss_mod is not None:
+            if ym not in smart_cache:
+                smart_cache[ym] = _ss_mod.is_managed_month(ym)
+            if smart_cache[ym]:
+                targets.extend(_ss_mod.assignments_for_leave(person_id, ds))
+                d += timedelta(days=1)
+                continue
         pk = biweek.period_key_for(d)
         if pk not in period_cache:
             pm = biweek.get_period(pk)
@@ -280,7 +294,7 @@ def required_level_text(person, shift, cfg):
             return "N2 及以上护理（同组带教能力）"
         return "%s 及以上护理" % (person.get("nurse_level") or "N2")
     if person["category"] == "医生":
-        if shift in ("一线", "二线"):
+        if shift in ("一线", "二线", "夜班", "急诊"):
             return "主治医师及以上"
         return "同类别医生"
     return "同类别医助"
@@ -430,12 +444,21 @@ def recommend_substitutes(gap, cfg=None):
     lk = sch.rows_lookup(rows)
     limit = int(cfg.get("substitute_weekly_night_limit", 3))
     mode = cfg.get("substitute_level_mode", "N2+")
-    is_night_gap = gap["shift"] in ("N", "一线", "二线")
+    is_night_gap = gap["shift"] in ("N", "一线", "二线", "夜班", "急诊")
+    _smart_avail = None
+    try:
+        import smart_schedule as _ss_mod2
+        if _ss_mod2.is_managed_month(gap["month"]):
+            _smart_avail = _ss_mod2.availability_map(gap["month"])
+    except Exception:
+        _smart_avail = None
     recommended = []
     for p in persons:
         if p["id"] == gap["person_id"] or p["status"] != "在岗":
             continue
         if p["category"] != orig["category"]:
+            continue
+        if _smart_avail is not None and (p["id"], gap["gap_date"]) in _smart_avail:
             continue
         r = lk.get((p["id"], gap["gap_date"]))
         cur = r["shift"] if r else None
@@ -451,12 +474,12 @@ def recommend_substitutes(gap, cfg=None):
                 level_ok = rules.level_rank(p.get("nurse_level")) >= rules.level_rank(orig.get("nurse_level"))
                 level_desc = "%s（≥%s）" % (p.get("nurse_level") or "", orig.get("nurse_level") or "")
         elif p["category"] == "医生":
-            if gap["shift"] in ("一线", "二线"):
+            if gap["shift"] in ("一线", "二线", "夜班", "急诊"):
                 level_ok = rules.title_rank(p.get("title")) >= 2
                 level_desc = "%s（主治及以上）" % p.get("title")
             else:
                 level_desc = p.get("title") or ""
-            if gap["shift"] == "一线" and p.get("needs_backup"):
+            if gap["shift"] in ("一线", "夜班", "急诊") and p.get("needs_backup"):
                 level_ok = False
         if not level_ok:
             continue
@@ -499,6 +522,13 @@ def preview_substitution(gap_id, recipient_id):
     gap = get_gap(gap_id)
     if gap is None:
         return {"ok": False, "msg": "替班缺口不存在。"}
+    if (gap.get("scope") or "月度") != "双周":
+        try:
+            import smart_schedule as _ss_mod3
+            if _ss_mod3.is_managed_month(gap["month"]):
+                return _ss_mod3.preview_substitution(gap, recipient_id)
+        except Exception:
+            pass
     if (gap.get("scope") or "月度") == "双周":
         return biweek.preview_substitution(gap, recipient_id)
     if gap["status"] != "待替班":
@@ -545,6 +575,13 @@ def confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator):
     g0 = get_gap(gap_id)
     if g0 is None:
         return {"ok": False, "msg": "替班缺口不存在。"}
+    if (g0.get("scope") or "月度") != "双周":
+        try:
+            import smart_schedule as _ss_mod4
+            if _ss_mod4.is_managed_month(g0["month"]):
+                return _ss_mod4.confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator)
+        except Exception:
+            pass
     if (g0.get("scope") or "月度") == "双周":
         return biweek.confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator)
     # 月度路径：审核角色校验（护士→护士长；医生/医助→科主任）

@@ -13,3 +13,5 @@ pypdf==6.21.4
 # v0.47 deploy
 
 # v0.48 deploy
+
+# v0.49 deploy

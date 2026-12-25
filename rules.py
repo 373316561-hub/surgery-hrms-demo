@@ -32,6 +32,10 @@ DEFAULT_RULES = {
     "leave_marriage_days": 15,
     "leave_parental_days_per_child": 10,
     "leave_parental_child_age_max": 3,
+    # v0.49 智能排班（总住院 / 二线）
+    "second_line_interval_weeks": 2,
+    "chief_resident_days": 5,
+    "chief_resident_rest_weekday": 5,
 }
 
 RULE_LABELS = {
@@ -53,6 +57,9 @@ RULE_LABELS = {
     "leave_marriage_days": "婚假天数（一次性，默认 15 天，可按属地政策调整）",
     "leave_parental_days_per_child": "育儿假每孩每年天数（默认 10 天，可调）",
     "leave_parental_child_age_max": "育儿假子女年龄上限（周岁，默认 3）",
+    "second_line_interval_weeks": "二线轮值间隔（周，默认每人间隔 ≥2 周再轮）",
+    "chief_resident_days": "总住院连续在院天数（默认 5 天）",
+    "chief_resident_rest_weekday": "总住院休息日（0=周一…6=周日，默认 5=周六）",
 }
 
 TOGGLE_KEYS = ["rest_after_night", "n2_daily_coverage", "n0_night_needs_n2", "sun_needs_second_line",
@@ -71,7 +78,7 @@ DOCTOR_SECOND_LINE_SHIFTS = ["病房白班·二线", "病房夜班·二线", "�
 DOCTOR_SHIFTS = ["手术日", "门诊日", "教学"] + DOCTOR_DUTY_SHIFTS + ["休"]
 NURSE_SHIFTS = ["A", "P", "N", "休"]
 ASSISTANT_SHIFTS = ["跟台", "跟诊", "休"]
-NIGHT_STATES = {"护士": {"N"}, "医生": set(DOCTOR_NIGHT_SHIFTS)}
+NIGHT_STATES = {"护士": {"N"}, "医生": set(DOCTOR_NIGHT_SHIFTS) | {"夜班", "急诊"}}
 
 LEVEL_ORDER = {"N0": 0, "N1": 1, "N2": 2, "N3": 3, "N4": 4}
 TITLE_ORDER = {"主任医师": 4, "副主任医师": 3, "主治医师": 2, "住院医师": 1,

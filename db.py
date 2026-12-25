@@ -641,6 +641,59 @@ CREATE TABLE IF NOT EXISTS surgery_schedule_rows (
     uploaded_at TEXT,
     UNIQUE(work_date, group_name, doctor_name)
 );
+CREATE TABLE IF NOT EXISTS ss_fixed_clinics (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    person_id INTEGER NOT NULL,
+    weekday INTEGER NOT NULL,
+    half_day TEXT DEFAULT '上午',
+    active INTEGER DEFAULT 1,
+    updated_by TEXT DEFAULT '',
+    created_at TEXT,
+    updated_at TEXT,
+    UNIQUE(person_id, weekday, half_day)
+);
+CREATE TABLE IF NOT EXISTS ss_fixed_surgery (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    group_name TEXT NOT NULL,
+    weekday INTEGER NOT NULL,
+    active INTEGER DEFAULT 1,
+    updated_by TEXT DEFAULT '',
+    created_at TEXT,
+    updated_at TEXT,
+    UNIQUE(group_name, weekday)
+);
+CREATE TABLE IF NOT EXISTS ss_second_line (
+    month TEXT NOT NULL,
+    week_start TEXT NOT NULL,
+    week_end TEXT NOT NULL,
+    person_id INTEGER NOT NULL,
+    operator TEXT DEFAULT '',
+    updated_at TEXT,
+    PRIMARY KEY(month, week_start)
+);
+CREATE TABLE IF NOT EXISTS ss_rows (
+    month TEXT NOT NULL,
+    person_id INTEGER NOT NULL,
+    work_date TEXT NOT NULL,
+    am_code TEXT DEFAULT '',
+    pm_code TEXT DEFAULT '',
+    night_code TEXT DEFAULT '',
+    main_shift TEXT DEFAULT '休',
+    group_name TEXT DEFAULT '',
+    updated_by TEXT DEFAULT '',
+    updated_at TEXT,
+    PRIMARY KEY(month, person_id, work_date)
+);
+CREATE TABLE IF NOT EXISTS ss_forced_rules (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    month TEXT NOT NULL,
+    rule TEXT NOT NULL,
+    person_id INTEGER DEFAULT 0,
+    work_date TEXT DEFAULT '',
+    reason TEXT DEFAULT '',
+    operator TEXT DEFAULT '',
+    created_at TEXT
+);
 """
 
 
@@ -871,6 +924,16 @@ def _migrate_schema(conn):
                 conn.execute("UPDATE %s SET shift='病房夜班·二线' WHERE shift='二线'" % _tbl)
         except Exception:
             pass
+    # v0.49：智能排班初始设置与陈静育儿假预置（已有库补齐一次；全新库由 seed_database 写入）
+    try:
+        if _table_columns(conn, "ss_fixed_clinics") is not None and _table_columns(conn, "persons"):
+            _np = conn.execute("SELECT COUNT(*) FROM persons").fetchone()[0]
+            if int(_np or 0) > 0:
+                _now49 = now_str()
+                _seed_ss_initial(conn, _now49)
+                _seed_chenjing_parental_leave(conn, _now49)
+    except Exception:
+        pass
     # v0.48：医师/医助派遣支援申请由科主任直接审核（不经过护士长）：历史待护士长审批的医师/医助申请迁移到待科主任审批
     try:
         if _table_columns(conn, "support_applications") and _table_columns(conn, "persons"):
@@ -951,7 +1014,50 @@ def reset_demo_data():
         os.remove(DB_PATH)
     init_db(log_seed=False)
     add_log("系统", "系统", "重置演示数据", target="演示数据库", old_value="全部业务数据",
-            new_value="初始预置状态", detail="清空全部数据表并重新写入 20 人预置档案、本月与上一自然月已发布排班、上一自然月已公示绩效演示数据（含 1 条人工调整与 1 条已处理申诉示例）、当月考勤打卡数据集（含徐丽丽合规 N 班演示与 3 条预埋异常：赵子豪迟到 26 分、王芳迟到 19 分、徐丽丽漏打卡）、派遣支援任务与王建国在援记录（4/6 个月）、郑丽华历史基层服务 9 个月、郑凯文纪律记录、全员年度考核与发展记录、晋升申报演示数据（郑丽华 9/12、李婷 22/25）、李婷学分与晋升待办、预置 2 月可用性（李婷 10–12 日已批准年假、陈志远 20 日外出开会）、固定班模板 9 条等")
+            new_value="初始预置状态", detail="清空全部数据表并重新写入 20 人预置档案、本月与上一自然月已发布排班、上一自然月已公示绩效演示数据（含 1 条人工调整与 1 条已处理申诉示例）、当月考勤打卡数据集（含徐丽丽合规 N 班演示与 3 条预埋异常：赵子豪迟到 26 分、王芳迟到 19 分、徐丽丽漏打卡）、派遣支援任务与王建国在援记录（4/6 个月）、郑丽华历史基层服务 9 个月、郑凯文纪律记录、全员年度考核与发展记录、晋升申报演示数据（郑丽华 9/12、李婷 22/25）、李婷学分与晋升待办、预置 2 月可用性（李婷 10–12 日已批准年假、陈志远 20 日外出开会、陈静 1–10 日已批准育儿假、王建国支援中）、固定班模板 9 条、v0.49 智能排班初始固定班（门诊 5 条 / 手术日 5 条）等")
+
+
+def _seed_ss_initial(conn, now):
+    """v0.49 智能排班初始固定班设置（门诊半天 / 手术日按组）。表非空时不重复写入。"""
+    try:
+        c_n = conn.execute("SELECT COUNT(*) FROM ss_fixed_clinics").fetchone()[0]
+        if int(c_n or 0) == 0:
+            name_to_id = {r["name"]: r["id"] for r in conn.execute("SELECT id, name FROM persons").fetchall()}
+            rows = [("陈志远", 0, "上午"), ("陈志远", 2, "上午"), ("郑凯文", 2, "下午"),
+                    ("刘慧敏", 1, "下午"), ("宋佳音", 3, "下午")]
+            for nm, wd, hd in rows:
+                pid = name_to_id.get(nm)
+                if pid:
+                    conn.execute("INSERT OR IGNORE INTO ss_fixed_clinics (person_id, weekday, half_day, active, updated_by, created_at, updated_at) VALUES (?,?,?,?,?,?,?)",
+                                 (pid, wd, hd, 1, "系统初始化", now, now))
+        s_n = conn.execute("SELECT COUNT(*) FROM ss_fixed_surgery").fetchone()[0]
+        if int(s_n or 0) == 0:
+            for grp, wd in (("医疗一组", 0), ("医疗一组", 2), ("医疗一组", 4), ("医疗二组", 1), ("医疗二组", 3)):
+                conn.execute("INSERT OR IGNORE INTO ss_fixed_surgery (group_name, weekday, active, updated_by, created_at, updated_at) VALUES (?,?,?,?,?,?)",
+                             (grp, wd, 1, "系统初始化", now, now))
+    except Exception:
+        pass
+
+
+def _seed_chenjing_parental_leave(conn, now):
+    """v0.49 预置：陈静育儿假中（2027-02-01 ~ 2027-02-10 已批准 10 天）。已有则不重复。"""
+    try:
+        row = conn.execute("SELECT id FROM persons WHERE name='陈静'").fetchone()
+        if row is None:
+            return
+        pid_cj = row["id"]
+        ex = conn.execute("SELECT id FROM leave_requests WHERE person_id=? AND leave_type='育儿假' AND status='已批准'",
+                          (pid_cj,)).fetchone()
+        if ex is not None:
+            return
+        conn.execute(
+            "INSERT INTO leave_requests (person_id, leave_type, start_date, end_date, days, reason, status, basis_month, created_at, operator, "
+            "first_reviewer, first_opinion, first_time, second_reviewer, second_opinion, second_time, notice_days, advance_ok, required_role, reviewer, review_opinion, reviewed_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (pid_cj, "育儿假", "2027-02-01", "2027-02-10", 10, "育儿假（预置演示：已批准）", "已批准", "2027-02", now, "系统初始化",
+             "", "", "", "", "", "", 30, 1, "护士长", "吴雅芳", "系统初始化预置：已批准育儿假", now))
+    except Exception:
+        pass
 
 
 def seed_database(log_seed=True):
@@ -1154,6 +1260,8 @@ def seed_database(log_seed=True):
             "INSERT INTO business_outings (person_id, kind, outing_type, start_date, end_date, detail, status, registered_by, created_at) "
             "VALUES (?,?,?,?,?,?,?,?,?)",
             (1, "公务外出", "外出开会", "%s-20" % demo_m, "%s-20" % demo_m, "外出开会（学术会议，预置演示）", "有效", "系统初始化", now))
+        _seed_ss_initial(conn, now)
+        _seed_chenjing_parental_leave(conn, now)
         ft_rows = [
             ("门诊班", "人员", 1, "", 0, "上午"),
             ("门诊班", "人员", 1, "", 2, "上午"),

@@ -113,11 +113,27 @@ def white_day_first_line_doctor(work_date):
         rows = sch.get_month_rows(month)
     except Exception:
         rows = []
-    for r in rows:
-        if r["work_date"] == work_date and r["shift"] == "病房白班·一线":
-            p = db.get_person(r["person_id"])
-            if p is not None and p.get("status") == "在岗":
-                return p
+    for sh in ("一线", "病房白班·一线"):
+        for r in rows:
+            if r["work_date"] == work_date and r["shift"] == sh:
+                p = db.get_person(r["person_id"])
+                if p is not None and p.get("status") == "在岗":
+                    return p
+    # v0.49 新排班：当日白天可能为半天门诊 + 半天一线/默认，读取 ss_rows 有效格子
+    try:
+        import smart_schedule as ss
+        cells = ss._load_cells(month)
+        avail = ss.availability_map(month)
+        for (pid, ds), c in cells.items():
+            if ds != work_date:
+                continue
+            eff = ss._effective_cell(cells, avail, pid, ds)
+            if ss.C_FIRST in (eff.get("am"), eff.get("pm")):
+                p = db.get_person(pid)
+                if p is not None and p.get("status") == "在岗":
+                    return p
+    except Exception:
+        pass
     return None
 
 
@@ -159,17 +175,26 @@ def register_consult(work_date, consult_time, requesting_dept, patient_name, not
     note_txt = (note or "").strip()
     doc = white_day_first_line_doctor(wd)
     if doc is None:
-        return {"ok": False, "msg": "当日（%s）未排「病房白班·一线」，无法登记普通会诊。" % wd}
+        return {"ok": False, "msg": "当日（%s）未排「病房白班·一线」/「一线」，无法登记普通会诊。" % wd}
     month = wd[:7]
+    _shift_label = "病房白班·一线"
+    try:
+        import smart_schedule as _ss
+        _cells = _ss._load_cells(month)
+        _eff = _ss._effective_cell(_cells, _ss.availability_map(month), doc["id"], wd)
+        if _ss.C_FIRST in (_eff.get("am"), _eff.get("pm")) and "病房白班·一线" not in [_eff.get("am"), _eff.get("pm")]:
+            _shift_label = "一线"
+    except Exception:
+        pass
     now = db.now_str()
     with db.db() as conn:
         cur = conn.execute(
             "INSERT INTO consult_registrations (month, work_date, consult_time, requesting_dept, patient_name, consult_type, doctor_id, doctor_name, shift_name, note, operator, created_at) "
             "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-            (month, wd, t_norm, dept, patient, "普通会诊", doc["id"], doc["name"], "病房白班·一线", note_txt, operator, now))
+            (month, wd, t_norm, dept, patient, "普通会诊", doc["id"], doc["name"], _shift_label, note_txt, operator, now))
         rid = cur.lastrowid
         db.add_log(operator, "绩效", "登记普通会诊",
-                   target="%s %s · %s（病房白班·一线）" % (wd, t_norm, doc["name"]),
+                   target="%s %s · %s（%s）" % (wd, t_norm, doc["name"], _shift_label),
                    new_value="普通会诊 1 次（归属 %s）" % doc["name"],
                    detail="发起科室：%s；患者/床位：%s；备注：%s；计入工作量（生成/重新汇总绩效时计入会诊分）" % (
                        dept, patient or "—", note_txt or "—"), conn=conn)
