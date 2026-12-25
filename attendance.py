@@ -25,8 +25,9 @@ SHIFT_WINDOWS = {
     # 兼容历史数据
     "二线": (480, 960),
     "跟台": (480, 960), "跟诊": (480, 960),
+    "跟班": (480, 960),  # v0.54 手术跟班团队
 }
-DAY_SHIFTS = ("A", "手术日", "门诊日", "教学", "病房白班·一线", "一线", "早班", "跟台", "跟诊", "助教")
+DAY_SHIFTS = ("A", "手术日", "门诊日", "教学", "病房白班·一线", "一线", "早班", "跟台", "跟诊", "助教", "跟班")
 
 
 def shift_window(shift):
@@ -51,7 +52,7 @@ def _shift_short(shift):
     if shift in rules.SHIFT_SHORT_NAMES:
         return rules.short_shift_name(shift)
     return {"A": "A 班", "P": "P 班", "N": "N 班", "一线": "一线",
-            "夜班": "夜班", "急诊": "急诊", "早班": "早班", "小夜": "小夜", "大夜": "大夜", "助教": "助教"}.get(shift or "", shift or "排班")
+            "夜班": "夜班", "急诊": "急诊", "早班": "早班", "小夜": "小夜", "大夜": "大夜", "助教": "助教", "跟班": "手术跟班"}.get(shift or "", shift or "排班")
 
 
 def _shift_desc(shift):
@@ -71,6 +72,8 @@ def _shift_desc(shift):
         return "小夜（16:00–24:00）"
     if shift in ("大夜",):
         return "大夜（24:00–次日 08:00）"
+    if shift == "跟班":
+        return "手术跟班（08:00–16:00）"
     if shift in rules.SECOND_LINE_24H_SHIFTS:
         return "%s（24小时值班 08:00–次日 08:00）" % rules.short_shift_name(shift)
     if shift == "病房白班·一线":

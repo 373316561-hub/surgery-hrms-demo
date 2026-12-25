@@ -1018,6 +1018,21 @@ def _migrate_schema(conn):
                          ("nurse_submitted_by", "TEXT DEFAULT ''"), ("nurse_submitted_at", "TEXT DEFAULT ''")]:
             if col not in cols:
                 conn.execute("ALTER TABLE bw_periods ADD COLUMN %s %s" % (col, ddl))
+    # v0.54：3 名医助转岗为「手术跟班」团队（马晓东→医师、高翔/林小满→护士），统一排在医师区域
+    try:
+        if _table_columns(conn, "persons"):
+            _sf_rows = [
+                ("马晓东", "医生", "住院医师", "", "手术跟班", "", "原医助组长转岗医师；手术跟班团队（1 医师 + 2 护士）"),
+                ("高翔", "护士", "护士", "N1", "手术跟班", "", "原医助转岗护士；手术跟班团队（1 医师 + 2 护士）"),
+                ("林小满", "护士", "护士", "N1", "手术跟班", "", "原医助转岗护士；手术跟班团队（1 医师 + 2 护士）"),
+            ]
+            for _nm, _cat, _ttl, _lv, _grp, _fol, _note in _sf_rows:
+                conn.execute(
+                    "UPDATE persons SET category=?, title=?, nurse_level=?, group_name=?, follow_target=?, note=? "
+                    "WHERE name=? AND category='医助'",
+                    (_cat, _ttl, _lv, _grp, _fol, _note, _nm))
+    except Exception:
+        pass
     # v0.24：support_assignments 扩列（支援任务/双通道/补助/期满鉴定归档）
     cols = _table_columns(conn, "support_assignments")
     if cols:
@@ -1121,9 +1136,10 @@ def seed_database(log_seed=True):
             ("刘思思", "护士", "护师", "N2", "护理二组", "", years_ago(7), "在岗", "护理二组", 0, 0, 0, 0),
             ("陈静", "护士", "护士", "N1", "护理二组", "", years_ago(4), "在岗", "护理二组", 0, 0, 0, 0),
             ("赵雪", "护士", "护士", "N1", "护理二组", "", years_ago(3), "在岗", "护理二组", 0, 0, 0, 0),
-            ("马晓东", "医助", "医助组长", "", "全科", "陈志远", years_ago(5), "在岗", "医助组长（5 年），跟随科主任", 0, 0, 0, 0),
-            ("高翔", "医助", "医助", "", "医疗一组", "医疗一组", years_ago(3), "在岗", "医助（3 年），跟随医疗一组（郑凯文/王建国组）", 0, 0, 0, 0),
-            ("林小满", "医助", "医助", "", "医疗二组", "医疗二组", years_ago(2), "在岗", "医助（2 年），跟随医疗二组（刘慧敏组）", 0, 0, 0, 0),
+            # v0.54：原 3 名医助转岗为「手术跟班」团队（1 名医师 + 2 名护士），统一排在医师区域
+            ("马晓东", "医生", "住院医师", "", "手术跟班", "", years_ago(5), "在岗", "原医助组长转岗医师；手术跟班团队（1 医师 + 2 护士）", 0, 0, 0, 0),
+            ("高翔", "护士", "护士", "N1", "手术跟班", "", years_ago(3), "在岗", "原医助转岗护士；手术跟班团队（1 医师 + 2 护士）", 0, 0, 0, 0),
+            ("林小满", "护士", "护士", "N1", "手术跟班", "", years_ago(2), "在岗", "原医助转岗护士；手术跟班团队（1 医师 + 2 护士）", 0, 0, 0, 0),
         ]
         for p in persons:
             conn.execute(
