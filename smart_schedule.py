@@ -22,19 +22,20 @@ C_EMERG = "急诊"
 C_MORNING = "早班"
 C_EVENING = "小夜"
 C_BIG_NIGHT = "大夜"
+C_TREATMENT = "治疗"   # v0.56 治疗班（白班性质：上午集中输液/换药/拔管等治疗性操作，不顶 APN 班）
 C_FOLLOW_S = "跟台"
 C_FOLLOW_C = "跟诊"
 C_ASSIST_T = "助教"
-C_SURGERY_FOLLOW = "跟班"   # v0.54 手术跟班团队（原医助转岗：1 医师 + 2 护士）
+C_SURGERY_FOLLOW = "跟班"   # v0.56 手术跟台仅原医助组长转岗医师马晓东；病房护士不排手术班（配台属手术室护理单元）
 SURGERY_FOLLOW_GROUP = "手术跟班"
-SURGERY_FOLLOW_NAMES = ("马晓东", "高翔", "林小满")
+SURGERY_FOLLOW_NAMES = ("马晓东",)
 C_OUT = "外出"
 C_SUPPORT = "支援"
 C_SECOND = "二线"
 
 LEAVE_SHORT = {"年假": "年假", "病假": "病假", "事假": "事假", "婚假": "婚假",
                "产假/陪产假": "产假", "育儿假": "育儿", "学习假": "学习"}
-WORK_DAY_CODES = {C_CLINIC, C_SURGERY, C_TEACH, C_FIRST, C_MORNING, C_EVENING, C_BIG_NIGHT,
+WORK_DAY_CODES = {C_CLINIC, C_SURGERY, C_TEACH, C_FIRST, C_MORNING, C_EVENING, C_BIG_NIGHT, C_TREATMENT,
                   C_FOLLOW_S, C_FOLLOW_C, C_ASSIST_T, C_SURGERY_FOLLOW}
 WORK_NIGHT_CODES = {C_NIGHT, C_EMERG}
 NON_WORK_CODES = {"", C_DEFAULT, C_REST, C_OUT, C_SUPPORT} | set(LEAVE_SHORT.values())
@@ -42,7 +43,22 @@ WD_CN = ["周一", "周二", "周三", "周四", "周五", "周六", "周日"]
 APPROVERS = ("科主任", "护士长")
 TOTAL_RESIDENT_NAME = "赵子豪"
 
-# 护理 APN 周循环（索引 c=(日-1)%7；v0.49 调整郑丽华为新排班表且保障李婷休假期间 N2 覆盖）
+# v0.56 护士排班：病房护士 5 个班种 = 早班(A)/小夜(P)/大夜(N) + 治疗班 + 备班（独立行）
+# 6 日循环基础班表：A,A,P,N,R,T（连续早班→小夜→大夜→强制休息→治疗/备班候选；大夜不连续、大小夜后强制休 24h）
+NURSE_BASE_CYCLE = ["A", "A", "P", "N", "R", "T"]
+NURSE_CYCLE_EPOCH = date(2024, 1, 1)
+# 相位偏移（经约束校验：每组每日 A/P/N 覆盖、每组每日 N2+ 在岗、李婷年假期间仍由郑丽华覆盖护理一组 N2+、
+# 徐丽丽/杨柳预置演示点前后满足休息、周工时≤50h、每日治疗/备班候选充足）
+NURSE_CYCLE_OFFSETS = {
+    "郑丽华": 3, "李婷": 0, "王芳": 1, "杨柳": 2, "高翔": 4,
+    "张倩": 0, "刘思思": 2, "陈静": 1, "赵雪": 3, "林小满": 4,
+    "吴雅芳": 5,
+}
+# 徐丽丽（N0）基础循环不含大夜（避免单独顶岗）：A,P,R,A,R,T
+NURSE_XULILI_CYCLE = ["A", "P", "R", "A", "R", "T"]
+NURSE_XULILI_OFFSET = 5
+
+# 护理 APN 周循环（v0.49 旧循环，保留供历史/兼容测试引用；v0.56 起智能排班使用上方 6 日循环）
 NURSE_PATTERNS = {
     "郑丽华": ["A", "P", "A", "A", "P", "休", "休"],
     "李婷":   ["休", "休", "P", "A", "P", "N", "N"],
@@ -116,17 +132,19 @@ def _is_total_resident(p):
 
 
 def is_surgery_follow(person):
-    """v0.54 手术跟班团队：原 3 名医助转岗为 1 医师 + 2 护士（马晓东/高翔/林小满），组别标记为「手术跟班」。"""
+    """v0.56 手术跟台（仅原医助组长转岗医师马晓东）；病房护士不排手术班（配台属手术室护理单元）。"""
     if not person:
+        return False
+    if person.get("category") != "医生":
         return False
     return (person.get("group_name") or "") == SURGERY_FOLLOW_GROUP or person.get("name") in SURGERY_FOLLOW_NAMES
 
 
 def surgery_follow_team(persons=None, active_only=True):
-    """手术跟班团队（默认在岗）：医师在前、护士在后，同类别按工号。"""
+    """手术跟台团队（默认在岗；v0.56 仅医生线）：按工号。"""
     persons = persons if persons is not None else db.get_persons()
     team = [p for p in persons if is_surgery_follow(p) and (not active_only or p.get("status") == "在岗")]
-    return sorted(team, key=lambda p: (0 if p.get("category") == "医生" else 1, p["id"]))
+    return sorted(team, key=lambda p: p["id"])
 
 
 # ---------------------------------------------------------------------------
@@ -480,16 +498,15 @@ def _solve_second_line_weeks(week_starts, weeks, sl_people, last_week, interval,
     return picks if rec(0) else None
 
 
-# v0.53 护理备班：仅护士称「备班」（不叫二线班）；护理很忙时到岗支援的备班，与医师二线相似
-NURSE_BACKUP_LABEL = "护理备班"
+# v0.56 护理备班：每日 1 人（可调），在家待命、突发呼叫返岗；独立行展示、不占个人行（与医师二线同构）
+NURSE_BACKUP_LABEL = "备班"
 NURSE_LEVEL_RANK = {"N4": 4, "N3": 3, "N2": 2, "N1": 1, "N0": 0}
 
 
 def nurse_backup_people(persons=None):
     """具备护理备班资格的护士：在岗护士，能级高者优先，同能级按工号。"""
     persons = persons if persons is not None else _in_pool_persons()
-    eligible = [p for p in persons if p.get("category") == "护士" and p.get("status") == "在岗"
-                and not is_surgery_follow(p)]
+    eligible = [p for p in persons if p.get("category") == "护士" and p.get("status") == "在岗"]
     return sorted(eligible, key=lambda p: (-NURSE_LEVEL_RANK.get(p.get("nurse_level") or "", 0), p["id"]))
 
 
@@ -530,9 +547,14 @@ def _assign_nurse_backup_weeks(week_starts, weeks, people, avail, prev_last_id=N
 
 
 def _load_nurse_backup(month):
+    """v0.56 每日备班（ss_nurse_backup_daily）：返回 {work_date: [row, ...]}（按 slot_index 排序）。"""
     with db.db() as conn:
-        rows = db.rows_to_dicts(conn.execute("SELECT * FROM ss_nurse_backup WHERE month=? ORDER BY week_start", (month,)).fetchall())
-    return {r["week_start"]: r for r in rows}
+        rows = db.rows_to_dicts(conn.execute(
+            "SELECT * FROM ss_nurse_backup_daily WHERE month=? ORDER BY work_date, slot_index", (month,)).fetchall())
+    out = {}
+    for r in rows:
+        out.setdefault(r["work_date"], []).append(r)
+    return out
 
 
 def _load_second_line(month):
@@ -558,17 +580,7 @@ def _main_shift_for(p, cell, avail_entry):
     night = (cell or {}).get("night") or ""
     cat = p.get("category")
     if is_surgery_follow(p):
-        if C_SURGERY_FOLLOW in (am, pm):
-            return C_SURGERY_FOLLOW
-        if cat == "护士":
-            vals = {am, pm}
-            if C_BIG_NIGHT in vals:
-                return "N"
-            if C_EVENING in vals:
-                return "P"
-            if C_MORNING in vals:
-                return "A"
-        return "休"
+        return C_SURGERY_FOLLOW if C_SURGERY_FOLLOW in (am, pm) else "休"
     if cat == "医生":
         if _is_total_resident(p):
             if am == C_FIRST or pm == C_FIRST:
@@ -600,6 +612,8 @@ def _main_shift_for(p, cell, avail_entry):
             return "N"
         if C_EVENING in vals:
             return "P"
+        if C_TREATMENT in vals:
+            return C_TREATMENT
         if C_MORNING in vals:
             return "A"
         return "休"
@@ -1178,6 +1192,143 @@ def _default_fixed_weekdays(month, persons, avail, cfg, clinic_keys, surgery_key
     pass
 
 
+# ---------------------------------------------------------------------------
+# v0.56 护士排班：APN 三班 + 治疗班（个人行）+ 备班（独立行，每日 1 人可调）
+# ---------------------------------------------------------------------------
+def _nurse_cycle_shift(p, d):
+    """护士 6 日基础循环：A,A,P,N,R,T；徐丽丽（N0）专用不含大夜循环：A,P,R,A,R,T。"""
+    if p.get("name") == "徐丽丽":
+        pat, off = NURSE_XULILI_CYCLE, NURSE_XULILI_OFFSET
+    else:
+        pat = NURSE_BASE_CYCLE
+        off = NURSE_CYCLE_OFFSETS.get(p.get("name"), int(p.get("id") or 0) % 6)
+    return pat[((d - NURSE_CYCLE_EPOCH).days + off) % 6]
+
+
+def _nurse_code(raw):
+    return {"A": C_MORNING, "P": C_EVENING, "N": C_BIG_NIGHT,
+            "T": C_TREATMENT, "R": C_REST}.get(raw, C_REST)
+
+
+def _set_nurse_base_shifts(month, persons, avail, cells, dates):
+    """写入护士基础班表（APN + 治疗候选相位 + 休息）；预置演示日前后基线置休，供随后预置注入。"""
+    for p in persons:
+        if p.get("category") != "护士" or p.get("status") != "在岗":
+            continue
+        name = p.get("name") or ""
+        for d in dates:
+            ds = d.isoformat()
+            c = cells.get((p["id"], ds))
+            if c is None:
+                continue
+            if (p["id"], ds) in avail:
+                c["am"] = C_REST; c["pm"] = C_REST; c["night"] = ""
+                continue
+            raw = _nurse_cycle_shift(p, d)
+            if name == "徐丽丽" and d.day in (PRESET_XULILI_DAY, PRESET_XULILI_DAY + 1):
+                raw = "R"
+            if name == "杨柳" and (PRESET_YANGLIU_DAYS[0] - 2) <= d.day <= (PRESET_YANGLIU_DAYS[-1] + 2):
+                raw = "R"
+            code = _nurse_code(raw)
+            c["am"] = code; c["pm"] = code; c["night"] = ""
+
+
+def _assign_nurse_support(month, persons, avail, cfg, cells, dates, operator=""):
+    """在基础班表/预置违规之上分配每日治疗班与备班（备班独立行，不占个人行）。
+    规则：治疗班不与 APN 同日；备班人员当日不得同时排 APN 三班；治疗/备班人数取规则配置。"""
+    active = [p for p in persons if p.get("category") == "护士" and p.get("status") == "在岗"]
+    try:
+        tr_count = int(cfg.get("nurse_treatment_daily_count", 1))
+    except Exception:
+        tr_count = 1
+    tr_count = max(1, min(2, tr_count))
+    try:
+        bk_count = int(cfg.get("nurse_backup_daily_count", 1))
+    except Exception:
+        bk_count = 1
+    bk_count = max(1, min(3, bk_count))
+    dateset = {d.isoformat() for d in dates}
+    tr_hist = {p["id"]: 0 for p in active}
+    bk_hist = {p["id"]: 0 for p in active}
+
+    def get_code(pid, ds):
+        c = cells.get((pid, ds))
+        return (c or {}).get("am") or C_REST
+
+    def set_code(pid, ds, code):
+        c = cells.get((pid, ds))
+        if c is None:
+            return
+        c["am"] = code; c["pm"] = code; c["night"] = ""
+
+    def _is_n2_critical(p, ds):
+        """该护士若从在岗改为休息，是否会使其所在护理组当日无 N2+ 在岗（治疗班也算在岗）。"""
+        if p.get("category") != "护士" or rules.level_rank(p.get("nurse_level") or "") < 2:
+            return False
+        grp = p.get("group_name") or ""
+        if grp not in ("护理一组", "护理二组"):
+            return False
+        for q in active:
+            if q["id"] == p["id"] or (q.get("group_name") or "") != grp:
+                continue
+            if (q["id"], ds) in avail:
+                continue
+            if rules.level_rank(q.get("nurse_level") or "") < 2:
+                continue
+            if get_code(q["id"], ds) in (C_MORNING, C_EVENING, C_BIG_NIGHT, C_TREATMENT):
+                return False
+        return True
+
+    backup_rows = []
+    for d in dates:
+        ds = d.isoformat()
+        avail_people = [p for p in active if (p["id"], ds) not in avail]
+        # 1) 治疗班：关键 N2+（若转休将导致本组当日无 N2+ 在岗）优先保留在岗；其余按治疗次数公平轮转
+        t_cands = [p for p in avail_people if get_code(p["id"], ds) == C_TREATMENT]
+        t_cands.sort(key=lambda p: (0 if _is_n2_critical(p, ds) else 1, tr_hist.get(p["id"], 0), p["id"]))
+        chosen = t_cands[:tr_count]
+        if len(chosen) < tr_count:
+            extra = [p for p in avail_people if p not in chosen and get_code(p["id"], ds) == C_MORNING]
+            extra.sort(key=lambda p: (tr_hist.get(p["id"], 0), p["id"]))
+            for p in extra:
+                if len(chosen) >= tr_count:
+                    break
+                set_code(p["id"], ds, C_TREATMENT)
+                chosen.append(p)
+        for p in t_cands:
+            if p not in chosen:
+                # 关键 N2+ 不能转休，改为早班在岗以维持本组 N2+ 覆盖；其余治疗相位未入选者休息
+                set_code(p["id"], ds, C_MORNING if _is_n2_critical(p, ds) else C_REST)
+        for p in chosen:
+            tr_hist[p["id"]] = tr_hist.get(p["id"], 0) + 1
+        # 2) 备班：当日不得同时排 APN 三班；可在休息（非夜班后强制休）或治疗班护士中轮值
+        cands = [p for p in avail_people if get_code(p["id"], ds) not in (C_MORNING, C_EVENING, C_BIG_NIGHT)]
+
+        def _prev_code(p):
+            pd = (d - timedelta(days=1)).isoformat()
+            return get_code(p["id"], pd) if pd in dateset else C_REST
+
+        def _rank(p):
+            c = get_code(p["id"], ds)
+            non_post_rest = (c == C_REST and _prev_code(p) not in (C_EVENING, C_BIG_NIGHT))
+            return (0 if non_post_rest else (1 if c == C_REST else 2), bk_hist.get(p["id"], 0), tr_hist.get(p["id"], 0), p["id"])
+
+        cands.sort(key=_rank)
+        chosen_bk = cands[:bk_count]
+        for idx, p in enumerate(chosen_bk):
+            bk_hist[p["id"]] = bk_hist.get(p["id"], 0) + 1
+            backup_rows.append((month, ds, idx, p["id"]))
+    now = db.now_str()
+    with db.db() as conn:
+        conn.execute("DELETE FROM ss_nurse_backup_daily WHERE month=?", (month,))
+        conn.execute("DELETE FROM ss_nurse_backup WHERE month=?", (month,))
+        for mon, ds, slot, pid in backup_rows:
+            conn.execute(
+                "INSERT OR REPLACE INTO ss_nurse_backup_daily (month, work_date, slot_index, person_id, operator, updated_at) VALUES (?,?,?,?,?,?)",
+                (mon, ds, slot, pid, operator, now))
+    return {"treatment_count": tr_count, "backup_count": bk_count, "backup_rows": backup_rows}
+
+
 def _generate_rotation(month, operator, cfg=None):
     persons = db.get_persons()
     p_by_id = _p_by_id(persons)
@@ -1279,30 +1430,8 @@ def _generate_rotation(month, operator, cfg=None):
                     c["pm"] = C_REST
                     c["night"] = ""
 
-    # ---- 3) 护士 APN 三班 ----
-    for p in persons:
-        if p.get("category") != "护士" or p.get("status") != "在岗" or is_surgery_follow(p):
-            continue
-        pat = NURSE_PATTERNS.get(p["name"])
-        for d in dates:
-            ds = d.isoformat()
-            c = cells.get((p["id"], ds))
-            if c is None:
-                continue
-            if (p["id"], ds) in avail:
-                c["am"] = C_REST
-                c["pm"] = C_REST
-                c["night"] = ""
-                continue
-            sh = pat[(d.day - 1) % 7] if pat else "休"
-            if sh == "A":
-                c["am"] = C_MORNING; c["pm"] = C_MORNING; c["night"] = ""
-            elif sh == "P":
-                c["am"] = C_EVENING; c["pm"] = C_EVENING; c["night"] = ""
-            elif sh == "N":
-                c["am"] = C_BIG_NIGHT; c["pm"] = C_BIG_NIGHT; c["night"] = ""
-            else:
-                c["am"] = C_REST; c["pm"] = C_REST; c["night"] = ""
+    # ---- 3) 护士排班（v0.56）：APN 三班 + 治疗班（个人行） + 备班（独立行，每日可调） ----
+    _set_nurse_base_shifts(month, persons, avail, cells, dates)
     # 预置违规①②（护士）
     preset_notes = []
     y, m = [int(x) for x in month.split("-")]
@@ -1332,6 +1461,9 @@ def _generate_rotation(month, operator, cfg=None):
             if c is not None:
                 c["am"] = C_BIG_NIGHT; c["pm"] = C_BIG_NIGHT; c["night"] = ""
                 preset_notes.append("② 徐丽丽（N0）%d 日单独大夜（同组当晚无 N2 及以上护士同班带教）" % PRESET_XULILI_DAY)
+
+    # ---- 3b) 治疗班 + 备班（在预置演示违规确定后分配，确保备班不与 APN 冲突）----
+    _nurse_support = _assign_nurse_support(month, persons, avail, cfg, cells, dates, operator)
 
     # ---- 4) 医助跟随医疗组 ----
     assistants = [p for p in persons if p.get("category") == "医助" and p.get("status") == "在岗"]
@@ -1439,12 +1571,9 @@ def _cell_hours(p, cell):
         return 0
     am, pm, night = cell.get("am") or "", cell.get("pm") or "", cell.get("night") or ""
     if is_surgery_follow(p):
-        vals = {am, pm}
-        if p["category"] == "护士":
-            return 8 if vals & {C_SURGERY_FOLLOW, C_MORNING, C_EVENING, C_BIG_NIGHT} else 0
-        return 8 if C_SURGERY_FOLLOW in vals else 0
+        return 8 if C_SURGERY_FOLLOW in (am, pm) else 0
     if p["category"] == "护士":
-        return 8 if any(x in (C_MORNING, C_EVENING, C_BIG_NIGHT) for x in (am, pm)) else 0
+        return 8 if any(x in (C_MORNING, C_EVENING, C_BIG_NIGHT, C_TREATMENT) for x in (am, pm)) else 0
     if p["category"] == "医生":
         day = {am, pm}
         h = 0
@@ -1472,6 +1601,16 @@ def _is_night_cell(p, cell):
     if p["category"] == "医生":
         return night in (C_NIGHT, C_EMERG)
     return False
+
+
+def _is_rest_night_cell(p, cell):
+    """大小夜班后强制休 24 小时的触发班次：护士=小夜(P)/大夜(N)；医生=夜班/急诊。"""
+    if cell.get("unavailable"):
+        return False
+    if p.get("category") == "护士":
+        am, pm = cell.get("am") or "", cell.get("pm") or ""
+        return C_EVENING in (am, pm) or C_BIG_NIGHT in (am, pm)
+    return _is_night_cell(p, cell)
 
 
 def _forced_keys(month):
@@ -1573,7 +1712,17 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
             add("max_night_streak", "连续夜班超限", p["id"], p["name"], r,
                 "%s %s 连续夜班 %d 个，超过上限 %d 个" % (p["name"], rules.fmt_range(r), len(r), max_streak))
         if cfg.get("rest_after_night", True):
-            for r in runs:
+            rruns = []
+            cur = []
+            for ds in dates:
+                if _is_rest_night_cell(p, eff.get((p["id"], ds))):
+                    cur.append(ds)
+                else:
+                    if cur:
+                        rruns.append(cur); cur = []
+            if cur:
+                rruns.append(cur)
+            for r in rruns:
                 last = r[-1]
                 nd = (db.parse_date(last) + timedelta(days=1)).isoformat()
                 if nd not in dates:
@@ -1585,9 +1734,10 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
                     continue
                 is_rest = (nc.get("am") == C_REST and nc.get("pm") == C_REST and not nc.get("night"))
                 if not is_rest:
+                    label = "大小夜班结束后" if p["category"] == "护士" else "夜班结束后"
                     add("rest_after_night", "夜班后未强制休息", p["id"], p["name"], [nd],
-                        "%s %s 夜班结束后次日（%s）未排休（当前：%s/%s）" % (
-                            p["name"], rules.fmt_md(last), rules.fmt_md(nd), nc.get("am") or "—", nc.get("pm") or "—"),
+                        "%s %s %s次日（%s）未排休（当前：%s/%s）" % (
+                            p["name"], rules.fmt_md(last), label, rules.fmt_md(nd), nc.get("am") or "—", nc.get("pm") or "—"),
                         cell_keys=[(p["id"], last), (p["id"], nd)])
 
     # E. 周工时上限（总住院固定段豁免）
@@ -1616,14 +1766,14 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
                     if rules.level_rank(p.get("nurse_level") or "") < 2:
                         continue
                     c = eff.get((p["id"], ds))
-                    if c and not c.get("unavailable") and any(x in (C_MORNING, C_EVENING, C_BIG_NIGHT) for x in (c.get("am"), c.get("pm"))):
+                    if c and not c.get("unavailable") and any(x in (C_MORNING, C_EVENING, C_BIG_NIGHT, C_TREATMENT) for x in (c.get("am"), c.get("pm"))):
                         ok = True
                         break
                 if not ok:
                     miss.append(ds)
             if miss:
                 add("n2_daily_coverage", "N2+ 每日覆盖不足", None, grp, miss,
-                    "%s %s 当日无 N2 及以上护士在岗（A/P/N 合计）" % (grp, "、".join(rules.fmt_md(x) for x in miss)))
+                    "%s %s 当日无 N2 及以上护士在岗（A/P/N/T 合计）" % (grp, "、".join(rules.fmt_md(x) for x in miss)))
 
     # G. N0 大夜需同组 N2+ 同班带教
     if cfg.get("n0_night_needs_n2", True):
@@ -1702,36 +1852,49 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
                 "%s %s~%s 二线值班：%s" % (op.get("name") or "", rules.fmt_md(r["week_start"]),
                                           rules.fmt_md(r["week_end"]), "；".join(reasons)))
 
-    # H3. 护理备班：仅护士（不叫二线班），须连续值班一周（周一至周日）
+    # G2. 治疗班互斥（当日只排一种，全天白班）与每日备班校验（v0.56）
+    for p in persons:
+        if p.get("category") != "护士" or p.get("status") != "在岗":
+            continue
+        bad_t = []
+        for ds in dates:
+            c = eff.get((p["id"], ds))
+            if not c or c.get("unavailable"):
+                continue
+            am, pm = c.get("am") or "", c.get("pm") or ""
+            vals = {am, pm}
+            if C_TREATMENT in vals:
+                if vals & {C_MORNING, C_EVENING, C_BIG_NIGHT}:
+                    bad_t.append(ds)
+                elif not (am == C_TREATMENT and pm == C_TREATMENT):
+                    bad_t.append(ds)
+        if bad_t:
+            add("nurse_treatment_mutex", "治疗班与APN/其他班次同日重复", p["id"], p["name"], bad_t,
+                "%s 治疗班为全天白班，不得与早班/小夜/大夜同日重复或拆分半天（%s）" % (
+                    p["name"], "、".join(rules.fmt_md(x) for x in bad_t)))
     with db.db() as conn:
         nb_rows_val = db.rows_to_dicts(conn.execute(
-            "SELECT n.*, p.name AS person_name, p.title, p.category, p.status, p.nurse_level FROM ss_nurse_backup n "
-            "LEFT JOIN persons p ON p.id=n.person_id WHERE n.month=? ORDER BY n.week_start", (month,)).fetchall())
+            "SELECT n.*, p.name AS person_name, p.title, p.category, p.status, p.nurse_level FROM ss_nurse_backup_daily n "
+            "LEFT JOIN persons p ON p.id=n.person_id WHERE n.month=? ORDER BY n.work_date, n.slot_index", (month,)).fetchall())
     for r in nb_rows_val:
+        ds_b = r.get("work_date") or ""
+        if ds_b not in dates:
+            continue
         op = p_by_id.get(r["person_id"])
         if op is None:
             op = {"id": r["person_id"], "name": r.get("person_name") or "", "title": r.get("title") or "",
                   "category": r.get("category") or "", "status": r.get("status") or "",
                   "nurse_level": r.get("nurse_level") or ""}
-        ws = db.parse_date(r["week_start"])
-        we = db.parse_date(r["week_end"])
-        week_ds = []
-        dd = ws
-        while dd <= we:
-            if dd.isoformat() in dates:
-                week_ds.append(dd.isoformat())
-            dd += timedelta(days=1)
-        if not week_ds:
-            week_ds = [r["week_start"]]
-        reasons = []
         if not (op.get("category") == "护士" and op.get("status") == "在岗"):
-            reasons.append("护理备班须由在岗护士担任（现任类别 %s / 状态 %s）" % (op.get("category") or "—", op.get("status") or "—"))
-        if ws.weekday() != 0 or (we - ws).days != 6:
-            reasons.append("护理备班须连续值班一周（周一至周日）")
-        if reasons:
-            add("nurse_backup_qualification", "护理备班安排不符", r["person_id"], op.get("name") or "", week_ds,
-                "%s %s~%s 护理备班：%s" % (op.get("name") or "", rules.fmt_md(r["week_start"]),
-                                          rules.fmt_md(r["week_end"]), "；".join(reasons)))
+            add("nurse_backup_qualification", "护理备班资格不符", r["person_id"], op.get("name") or "", [ds_b],
+                "%s %s 护理备班须由在岗护士担任（现任类别 %s / 状态 %s）" % (
+                    op.get("name") or "", rules.fmt_md(ds_b), op.get("category") or "—", op.get("status") or "—"))
+            continue
+        c = eff.get((op["id"], ds_b))
+        if c and not c.get("unavailable") and any(x in (C_MORNING, C_EVENING, C_BIG_NIGHT) for x in (c.get("am"), c.get("pm"))):
+            add("nurse_backup_apn_mutex", "备班与APN班次同日冲突", op["id"], op.get("name") or "", [ds_b],
+                "%s %s 当日已排「%s」，备班人员不得同时排早班/小夜/大夜 APN 三班" % (
+                    op.get("name") or "", rules.fmt_md(ds_b), c.get("am") or c.get("pm") or "—"))
 
     # I. 二线轮值间隔
     try:
@@ -1839,10 +2002,8 @@ def edit_shift_options(category, person=None):
                 "夜间": ["无", C_NIGHT, C_EMERG],
                 "全天": [C_DEFAULT, C_CLINIC, C_SURGERY, C_TEACH, C_FIRST, C_REST]}
     if category == "护士":
-        return {"上午": [C_REST, C_MORNING, C_EVENING, C_BIG_NIGHT],
-                "下午": [C_REST, C_MORNING, C_EVENING, C_BIG_NIGHT],
-                "夜间": ["无"],
-                "全天": [C_REST, C_MORNING, C_EVENING, C_BIG_NIGHT]}
+        opts = [C_MORNING, C_EVENING, C_BIG_NIGHT, C_TREATMENT, C_REST]
+        return {"上午": opts, "下午": opts, "夜间": ["无"], "全天": opts}
     return {"上午": [C_DEFAULT, C_FOLLOW_S, C_FOLLOW_C, C_ASSIST_T, C_REST],
             "下午": [C_DEFAULT, C_FOLLOW_S, C_FOLLOW_C, C_ASSIST_T, C_REST],
             "夜间": ["无"],
@@ -2329,6 +2490,16 @@ def publish_month(month, operator):
     now = db.now_str()
     val = validate_month(month)
     vs = val["violations"]
+    # v0.56 能级规则硬约束：徐丽丽（N0）大夜须同组 N2+ 带教，修正前不可发布
+    nurse_block = [v for v in vs if v.get("rule") == "n0_night_needs_n2"]
+    if nurse_block:
+        names = "、".join(sorted(set(v.get("person_name") or "" for v in nurse_block)))
+        bad_dates = []
+        for v in nurse_block:
+            bad_dates.extend(v.get("dates") or [])
+        return {"ok": False, "blocking": nurse_block,
+                "msg": "存在未修正的护士能级违规：%s 单独大夜无同组 N2+ 带教（%s）；修正前不可发布。" % (
+                    names or "N0 护士", "、".join(rules.fmt_md(x) for x in sorted(set(bad_dates))[:8]))}
     unforced = [v for v in vs if not v.get("forced")]
     forced = [v for v in vs if v.get("forced")]
     persons = _in_pool_persons()
@@ -2395,6 +2566,7 @@ def on_person_dispatched(person_id, operator="", title=""):
             conn.execute("DELETE FROM ss_rows WHERE person_id=? AND month>=?", (person_id, cur_m))
             conn.execute("DELETE FROM ss_second_line WHERE person_id=? AND month>=?", (person_id, cur_m))
             conn.execute("DELETE FROM ss_nurse_backup WHERE person_id=? AND month>=?", (person_id, cur_m))
+            conn.execute("DELETE FROM ss_nurse_backup_daily WHERE person_id=? AND month>=?", (person_id, cur_m))
             conn.execute("DELETE FROM schedule_confirmations WHERE person_id=? AND month>=?", (person_id, cur_m))
         db.add_log(operator or "系统", "排班", "支援派出退出排班池（智能排班）", target="人员 #%d · %s" % (person_id, title or ""),
                    new_value="已退出智能排班池（本月及以后移除排班）", detail="派遣支援派出自动退出排班池，看板/排班网格不再排入该人员")
@@ -2448,13 +2620,15 @@ def get_grid(month):
     nb = _load_nurse_backup(month)
     nb_dates = {}
     for d in dates:
-        wd = db.parse_date(d)
-        ws = _week_start(wd).isoformat()
-        row = nb.get(ws)
-        if row:
+        rows_ = nb.get(d) or []
+        lst = []
+        for row in rows_:
             op = db.get_person(row["person_id"])
-            nb_dates[d] = {"person_id": row["person_id"], "name": (op or {}).get("name") or "",
-                           "title": (op or {}).get("title") or "", "nurse_level": (op or {}).get("nurse_level") or ""}
+            lst.append({"person_id": row["person_id"], "name": (op or {}).get("name") or "",
+                        "title": (op or {}).get("title") or "", "nurse_level": (op or {}).get("nurse_level") or "",
+                        "slot_index": row.get("slot_index", 0)})
+        if lst:
+            nb_dates[d] = lst
     val = validate_month(month) if cells else {"violations": [], "notices": []}
     return {
         "month": month, "persons": persons, "in_pool": in_pool, "support_persons": support_persons,

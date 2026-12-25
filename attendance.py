@@ -21,13 +21,14 @@ SHIFT_WINDOWS = {
     # v0.49 智能排班短代码（格内显示代码）
     "一线": (480, 960), "夜班": (960, 1920), "急诊": (960, 1920),
     "早班": (480, 960), "小夜": (960, 1440), "大夜": (1440, 1920),
+    "治疗": (480, 960),  # v0.56 治疗班（白班性质）
     "助教": (480, 960),
     # 兼容历史数据
     "二线": (480, 960),
     "跟台": (480, 960), "跟诊": (480, 960),
     "跟班": (480, 960),  # v0.54 手术跟班团队
 }
-DAY_SHIFTS = ("A", "手术日", "门诊日", "教学", "病房白班·一线", "一线", "早班", "跟台", "跟诊", "助教", "跟班")
+DAY_SHIFTS = ("A", "手术日", "门诊日", "教学", "病房白班·一线", "一线", "早班", "治疗", "跟台", "跟诊", "助教", "跟班")
 
 
 def shift_window(shift):
@@ -52,7 +53,7 @@ def _shift_short(shift):
     if shift in rules.SHIFT_SHORT_NAMES:
         return rules.short_shift_name(shift)
     return {"A": "A 班", "P": "P 班", "N": "N 班", "一线": "一线",
-            "夜班": "夜班", "急诊": "急诊", "早班": "早班", "小夜": "小夜", "大夜": "大夜", "助教": "助教", "跟班": "手术跟班"}.get(shift or "", shift or "排班")
+            "夜班": "夜班", "急诊": "急诊", "早班": "早班", "小夜": "小夜", "大夜": "大夜", "治疗": "治疗班", "助教": "助教", "跟班": "手术跟班"}.get(shift or "", shift or "排班")
 
 
 def _shift_desc(shift):
@@ -74,6 +75,8 @@ def _shift_desc(shift):
         return "大夜（24:00–次日 08:00）"
     if shift == "跟班":
         return "手术跟班（08:00–16:00）"
+    if shift == "治疗":
+        return "治疗班（白班 08:00–16:00）"
     if shift in rules.SECOND_LINE_24H_SHIFTS:
         return "%s（24小时值班 08:00–次日 08:00）" % rules.short_shift_name(shift)
     if shift == "病房白班·一线":
@@ -952,3 +955,86 @@ def import_punch_ledger(filename, data, operator, remark=""):
                detail="文件类型：%s；来源：上传打卡台账；导入后按当前阈值即时判定%s" % (pr["file_type"], err_txt))
     return {"ok": True, "imported": imported, "errors": errs, "file_type": pr["file_type"],
             "rows": pr["rows"], "msg": ""}
+
+
+# ---------------------------------------------------------------------------
+# v0.56 备班呼叫返岗：到岗记录写入考勤（异常项人工核销）
+# ---------------------------------------------------------------------------
+def list_backup_callins(month=None):
+    sql = ("SELECT e.*, p.name AS person_name, p.category, p.group_name FROM attendance_exceptions e "
+           "JOIN persons p ON p.id=e.person_id WHERE e.exc_type='备班返岗'")
+    params = []
+    if month:
+        sql += " AND substr(e.work_date,1,7)=?"
+        params.append(month)
+    sql += " ORDER BY e.work_date DESC, e.id DESC"
+    with db.db() as conn:
+        return db.rows_to_dicts(conn.execute(sql, params).fetchall())
+
+
+def record_backup_callin(person_id, work_date, operator, clock_in="08:00", clock_out="16:00", remark=""):
+    """备班被呼叫返岗：核验当日备班名单后写入到岗记录（考勤日表 + 打卡），生成「备班返岗」异常项供人工核销。"""
+    person = db.get_person(person_id)
+    if person is None or person.get("category") != "护士":
+        return {"ok": False, "msg": "备班返岗仅适用于护士。"}
+    wd = db.parse_date(work_date).isoformat()
+    month = wd[:7]
+    with db.db() as conn:
+        bk = conn.execute("SELECT * FROM ss_nurse_backup_daily WHERE month=? AND work_date=? AND person_id=?",
+                          (month, wd, person_id)).fetchone()
+    if bk is None:
+        return {"ok": False, "msg": "该护士当日不在备班名单中，不能登记返岗。"}
+    cin_raw = (clock_in or "08:00").strip()
+    cout_raw = (clock_out or "").strip()
+    in_min = _parse_hm(cin_raw)
+    out_min = _parse_hm(cout_raw) if cout_raw else None
+    if in_min is None or (cout_raw and out_min is None):
+        return {"ok": False, "msg": "返岗时间格式须为 HH:MM（如 08:00 / 16:00）。"}
+    base = datetime(db.parse_date(wd).year, db.parse_date(wd).month, db.parse_date(wd).day)
+    cin_dt = base + timedelta(minutes=in_min)
+    cout_dt = (base + timedelta(minutes=out_min)) if out_min is not None else cin_dt + timedelta(hours=8)
+    if out_min is not None and out_min < in_min:
+        cout_dt = cout_dt + timedelta(days=1)
+    cin_s, cout_s = _fmt_dt(cin_dt), _fmt_dt(cout_dt)
+    now = db.now_str()
+    detail = "备班呼叫返岗：%s 到岗 %s，离岗 %s；%s" % (person["name"], cin_dt.strftime("%H:%M"), cout_dt.strftime("%H:%M"), (remark or "备班返岗").strip())
+    with db.db() as conn:
+        conn.execute(
+            "INSERT INTO attendance_punches (person_id, work_date, clock_in, clock_out, source, remark, created_by, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?) ON CONFLICT(person_id, work_date) DO UPDATE SET clock_in=excluded.clock_in, clock_out=excluded.clock_out, "
+            "source=excluded.source, remark=excluded.remark, created_by=excluded.created_by, updated_at=excluded.updated_at",
+            (person_id, wd, cin_s, cout_s, "备班返岗", remark or "备班呼叫返岗", operator, now, now))
+        conn.execute(
+            "INSERT INTO attendance_daily (month, person_id, work_date, shift, shift_start, shift_end, clock_in, clock_out, status, late_minutes, early_minutes, note, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(person_id, work_date) DO UPDATE SET month=excluded.month, shift=excluded.shift, "
+            "shift_start=excluded.shift_start, shift_end=excluded.shift_end, clock_in=excluded.clock_in, clock_out=excluded.clock_out, "
+            "status=excluded.status, late_minutes=excluded.late_minutes, early_minutes=excluded.early_minutes, note=excluded.note, updated_at=excluded.updated_at",
+            (month, person_id, wd, "备班", "08:00", "16:00", cin_s, cout_s, "备班返岗", 0, 0, detail, now))
+        cur = conn.execute(
+            "INSERT INTO attendance_exceptions (person_id, work_date, exc_type, detail, status, penalty, created_at) VALUES (?,?,?,?,?,?,?)",
+            (person_id, wd, "备班返岗", detail, "待处理", 0, now))
+        exc_id = cur.lastrowid
+        db.add_log(operator, "考勤", "备班呼叫返岗登记", target="%s · %s" % (person["name"], wd),
+                   new_value="已写入到岗记录（待人工核销）", reason=remark or "备班呼叫返岗", detail=detail, conn=conn)
+    return {"ok": True, "exc_id": exc_id, "date": wd, "person_name": person["name"], "clock_in": cin_s, "clock_out": cout_s}
+
+
+def handle_backup_callin(exc_id, opinion, operator):
+    """备班返岗到岗记录人工核销（异常项核销留痕）。"""
+    opinion = (opinion or "").strip()
+    if not opinion:
+        return {"ok": False, "msg": "请填写核销备注/理由。"}
+    with db.db() as conn:
+        r = conn.execute("SELECT e.*, p.name FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?", (exc_id,)).fetchone()
+        if r is None:
+            return {"ok": False, "msg": "异常记录不存在。"}
+        e = dict(r)
+        if e["exc_type"] != "备班返岗":
+            return {"ok": False, "msg": "仅「备班返岗」异常可做人工核销。"}
+        if e["status"] != "待处理":
+            return {"ok": False, "msg": "该记录已处理（当前状态：%s）。" % e["status"]}
+        conn.execute("UPDATE attendance_exceptions SET status='已核销', handler=?, opinion=?, handled_at=? WHERE id=?",
+                     (operator, opinion, db.now_str(), exc_id))
+        db.add_log(operator, "考勤", "备班返岗异常人工核销", target="%s %s 备班返岗" % (e["name"], rules.fmt_md(e["work_date"])),
+                   old_value="待处理", new_value="已核销", reason=opinion, conn=conn)
+    return {"ok": True}

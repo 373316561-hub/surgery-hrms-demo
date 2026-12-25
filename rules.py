@@ -36,6 +36,9 @@ DEFAULT_RULES = {
     "second_line_interval_weeks": 2,
     "chief_resident_days": 5,
     "chief_resident_rest_weekday": 5,
+    # v0.56 护士排班：每日治疗班人数（1–2 人）/ 每日备班人数（默认 1 人，可调）
+    "nurse_treatment_daily_count": 1,
+    "nurse_backup_daily_count": 1,
 }
 
 RULE_LABELS = {
@@ -60,6 +63,8 @@ RULE_LABELS = {
     "second_line_interval_weeks": "二线轮值间隔（周，默认每人间隔 ≥2 周再轮）",
     "chief_resident_days": "总住院连续在院天数（默认 5 天）",
     "chief_resident_rest_weekday": "总住院休息日（0=周一…6=周日，默认 5=周六）",
+    "nurse_treatment_daily_count": "每日治疗班人数（1–2 人）",
+    "nurse_backup_daily_count": "每日备班人数（默认 1 人）",
 }
 
 TOGGLE_KEYS = ["rest_after_night", "n2_daily_coverage", "n0_night_needs_n2", "sun_needs_second_line",

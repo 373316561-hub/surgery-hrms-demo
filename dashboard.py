@@ -233,6 +233,58 @@ def dashboard_data(audit_start=None, audit_end=None):
         heat_label = "%s 月" % cm
         audit_range_label = "%s ~ %s" % (a_start or "", a_end or "")
 
+    # v0.56 大夜轮转公平性统计（看板展示每人本周大夜数，超 2 个标红）
+    big_night_week_start = ""
+    big_night_week_end = ""
+    big_night_week_label = ""
+    big_night_stats = []
+    if audited.get("ok") and aud_dates:
+        rows_by_week = {}
+        for r in (audited.get("rows") or []):
+            ds_r = r.get("work_date") or ""
+            if not ds_r:
+                continue
+            d_r = db.parse_date(ds_r)
+            ws_r = (d_r - timedelta(days=d_r.weekday())).isoformat()
+            rows_by_week.setdefault(ws_r, []).append(r)
+        today_ws = (db.parse_date(today) - timedelta(days=db.parse_date(today).weekday())).isoformat()
+
+        def _week_score(ws_):
+            cnt_ = {}
+            for rr in rows_by_week[ws_]:
+                if rr.get("shift") == "N":
+                    cnt_[rr["person_id"]] = cnt_.get(rr["person_id"], 0) + 1
+            return (max(cnt_.values()) if cnt_ else 0, ws_)
+
+        if rows_by_week:
+            best_ws, best_score = max(((ws_, _week_score(ws_)[0]) for ws_ in rows_by_week.keys()), key=lambda x: (x[1], x[0]))
+            # 优先展示今天所在周（若该周即大夜最集中周）；否则展示所选已审核排班中大夜数最高的一周（用于公平性预警）
+            if today_ws in rows_by_week and _week_score(today_ws)[0] >= best_score:
+                pick_ws = today_ws
+            else:
+                pick_ws = best_ws
+        else:
+            pick_ws = ""
+        if pick_ws:
+            big_night_week_start = pick_ws
+            big_night_week_end = (db.parse_date(pick_ws) + timedelta(days=6)).isoformat()
+            big_night_week_label = "%s ~ %s" % (big_night_week_start, big_night_week_end)
+            night_cnt = {}
+            for rr in rows_by_week.get(pick_ws, []):
+                if rr.get("shift") == "N":
+                    night_cnt[rr["person_id"]] = night_cnt.get(rr["person_id"], 0) + 1
+            for p in persons:
+                if p.get("category") != "护士":
+                    continue
+                c_n = int(night_cnt.get(p["id"], 0))
+                big_night_stats.append({
+                    "person_id": p["id"], "name": p.get("name") or "",
+                    "group_name": p.get("group_name") or "", "nurse_level": p.get("nurse_level") or "",
+                    "big_night_count": c_n, "exceed": c_n > 2,
+                    "status": p.get("status") or "",
+                })
+            big_night_stats.sort(key=lambda x: (-x["big_night_count"], x["name"]))
+
     # 请假额度消耗
     quotas = leave.get_all_quotas(cm)
     usage = {}
@@ -259,6 +311,8 @@ def dashboard_data(audit_start=None, audit_end=None):
         "audited": audited, "audit_bounds": bounds,
         "audit_start": a_start or "", "audit_end": a_end or "",
         "audit_range_label": audit_range_label,
+        "big_night_week_start": big_night_week_start, "big_night_week_end": big_night_week_end,
+        "big_night_week_label": big_night_week_label, "big_night_stats": big_night_stats,
         "heat_rows": heat_rows, "heat_dates": aud_dates, "heat_label": heat_label,
         "usage": usage, "leaves": leaves,
         "promotions": promos, "assignments": assignments,

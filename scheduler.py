@@ -19,6 +19,9 @@ CYCLE_PATTERNS = {
     "陈静":   ["N", "N", "休", "A", "A", "A", "休"],
     "赵雪":   ["P", "A", "N", "N", "休", "P", "休"],
     "吴雅芳": ["A", "P", "N", "休", "A", "P", "P"],   # 机动：每周 6 班（48h）展示加班/调休换算
+    # v0.56 原医助转岗护士（高翔/林小满）：排到护士序列、按护理班（不再排手术跟台）；大小夜后次日休
+    "高翔":   ["A", "P", "休", "A", "N", "休", "A"],
+    "林小满": ["A", "P", "休", "A", "N", "休", "A"],
 }
 
 # 医生按星期（周一..周日）固定模板
@@ -57,11 +60,7 @@ def generate_baseline(month, persons):
             cat = p["category"]
             if cat == "护士":
                 pat = CYCLE_PATTERNS.get(p["name"])
-                if p["name"] in ("高翔", "林小满"):
-                    # v0.55 原医助转岗护士：排到护士序列；手术日跟台、周六早班、周日休息（不排整行休）
-                    shift = "跟台" if wd < 5 else ("A" if wd == 5 else "休")
-                else:
-                    shift = pat[c] if pat else "休"
+                shift = pat[c] if pat else "休"
                 group = p.get("group_name") or "机动"
             elif cat == "医生":
                 pat = DOCTOR_PATTERNS.get(p["name"])

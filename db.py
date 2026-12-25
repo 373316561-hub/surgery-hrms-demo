@@ -694,6 +694,15 @@ CREATE TABLE IF NOT EXISTS ss_nurse_backup (
     updated_at TEXT,
     PRIMARY KEY(month, week_start)
 );
+CREATE TABLE IF NOT EXISTS ss_nurse_backup_daily (
+    month TEXT NOT NULL,
+    work_date TEXT NOT NULL,
+    slot_index INTEGER DEFAULT 0,
+    person_id INTEGER NOT NULL,
+    operator TEXT DEFAULT '',
+    updated_at TEXT,
+    PRIMARY KEY(month, work_date, slot_index)
+);
 CREATE TABLE IF NOT EXISTS ss_rows (
     month TEXT NOT NULL,
     person_id INTEGER NOT NULL,
