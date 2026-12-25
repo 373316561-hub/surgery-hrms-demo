@@ -292,8 +292,8 @@ def submit_leave(person_id, leave_type, start, end, reason, operator):
 
 
 def required_level_text(person, shift, cfg):
-    if (person.get("group_name") or "") == "手术跟班":
-        return "手术跟班团队"
+    if (person.get("group_name") or "") == "手术跟班" or person.get("name") in ("马晓东", "高翔", "林小满"):
+        return "手术跟台团队"
     if person["category"] == "护士":
         if cfg.get("substitute_level_mode") == "N2+":
             return "N2 及以上护理（同组带教能力）"

@@ -558,7 +558,17 @@ def _main_shift_for(p, cell, avail_entry):
     night = (cell or {}).get("night") or ""
     cat = p.get("category")
     if is_surgery_follow(p):
-        return C_SURGERY_FOLLOW if C_SURGERY_FOLLOW in (am, pm) else "休"
+        if C_SURGERY_FOLLOW in (am, pm):
+            return C_SURGERY_FOLLOW
+        if cat == "护士":
+            vals = {am, pm}
+            if C_BIG_NIGHT in vals:
+                return "N"
+            if C_EVENING in vals:
+                return "P"
+            if C_MORNING in vals:
+                return "A"
+        return "休"
     if cat == "医生":
         if _is_total_resident(p):
             if am == C_FIRST or pm == C_FIRST:
@@ -1362,10 +1372,11 @@ def _generate_rotation(month, operator, cfg=None):
                 code = C_DEFAULT if d.weekday() < 5 else C_REST
             c["am"] = code; c["pm"] = code; c["night"] = ""
 
-    # ---- 4b) 手术跟班团队（v0.54：原医助转岗，1 名医师 + 2 名护士，统一排在医师区域）----
+    # ---- 4b) 手术跟台团队（v0.55：原医助转岗，1 医师 + 2 护士；医生排医生区、护士排护士区，不排全休）----
     sf_team = surgery_follow_team(persons)
     sf_weekdays = {int(wd) for (_grp, wd) in surgery_keys}
     for p in sf_team:
+        is_nurse = p.get("category") == "护士"
         for d in dates:
             ds = d.isoformat()
             c = cells.get((p["id"], ds))
@@ -1374,8 +1385,20 @@ def _generate_rotation(month, operator, cfg=None):
             if (p["id"], ds) in avail:
                 c["am"] = C_REST; c["pm"] = C_REST; c["night"] = ""
                 continue
-            code = C_SURGERY_FOLLOW if d.weekday() in sf_weekdays else C_REST
-            c["am"] = code; c["pm"] = code; c["night"] = ""
+            # 出门诊的不上手术跟台：当日已有门诊班（固定门诊/手工门诊）则保留门诊
+            if c.get("am") == C_CLINIC or c.get("pm") == C_CLINIC:
+                c["night"] = ""
+                continue
+            if d.weekday() in sf_weekdays:
+                c["am"] = C_SURGERY_FOLLOW; c["pm"] = C_SURGERY_FOLLOW; c["night"] = ""
+            elif is_nurse:
+                # 非手术日护士按护理班排（周一至周六早班、周日休息），避免整行休
+                code = C_REST if d.weekday() == 6 else C_MORNING
+                c["am"] = code; c["pm"] = code; c["night"] = ""
+            else:
+                # 非手术日医生默认在岗（周日休息）
+                code = C_REST if d.weekday() == 6 else C_DEFAULT
+                c["am"] = code; c["pm"] = code; c["night"] = ""
 
     # ---- 保存 ----
     _save_cells(month, cells, operator)
@@ -1416,7 +1439,10 @@ def _cell_hours(p, cell):
         return 0
     am, pm, night = cell.get("am") or "", cell.get("pm") or "", cell.get("night") or ""
     if is_surgery_follow(p):
-        return 8 if C_SURGERY_FOLLOW in (am, pm) else 0
+        vals = {am, pm}
+        if p["category"] == "护士":
+            return 8 if vals & {C_SURGERY_FOLLOW, C_MORNING, C_EVENING, C_BIG_NIGHT} else 0
+        return 8 if C_SURGERY_FOLLOW in vals else 0
     if p["category"] == "护士":
         return 8 if any(x in (C_MORNING, C_EVENING, C_BIG_NIGHT) for x in (am, pm)) else 0
     if p["category"] == "医生":
@@ -1798,10 +1824,15 @@ def _slot_keys(slot):
 
 def edit_shift_options(category, person=None):
     if person is not None and is_surgery_follow(person):
-        return {"上午": [C_SURGERY_FOLLOW, C_REST],
-                "下午": [C_SURGERY_FOLLOW, C_REST],
+        if category == "医生":
+            return {"上午": [C_SURGERY_FOLLOW, C_CLINIC, C_DEFAULT, C_REST],
+                    "下午": [C_SURGERY_FOLLOW, C_CLINIC, C_DEFAULT, C_REST],
+                    "夜间": ["无"],
+                    "全天": [C_SURGERY_FOLLOW, C_CLINIC, C_DEFAULT, C_REST]}
+        return {"上午": [C_SURGERY_FOLLOW, C_MORNING, C_EVENING, C_BIG_NIGHT, C_REST],
+                "下午": [C_SURGERY_FOLLOW, C_MORNING, C_EVENING, C_BIG_NIGHT, C_REST],
                 "夜间": ["无"],
-                "全天": [C_SURGERY_FOLLOW, C_REST]}
+                "全天": [C_SURGERY_FOLLOW, C_MORNING, C_EVENING, C_BIG_NIGHT, C_REST]}
     if category == "医生":
         return {"上午": [C_DEFAULT, C_CLINIC, C_SURGERY, C_TEACH, C_FIRST, C_REST],
                 "下午": [C_DEFAULT, C_CLINIC, C_SURGERY, C_TEACH, C_FIRST, C_REST],
@@ -2389,15 +2420,13 @@ def get_grid(month):
     """返回网格所需全部数据：persons/dates/cells(有效显示)/second_line/support/availability/violations/notices。"""
     persons = db.get_persons()
     in_pool = [p for p in persons if p.get("status") == "在岗"]
-    # v0.54 「都在医师里面排」：手术跟班团队（1 医师 + 2 护士）紧随医师之后、护理备班/护士之前
+    # v0.55 医生排到医生里面、护士排到护士里面：按类别归位（原医助转岗的手术跟台团队随各自类别）
     def _pool_key(p):
-        if is_surgery_follow(p):
-            return (1, p["id"])
         if p.get("category") == "医生":
             return (0, p["id"])
         if p.get("category") == "护士":
-            return (2, p["id"])
-        return (3, p["id"])
+            return (1, p["id"])
+        return (2, p["id"])
     in_pool = sorted(in_pool, key=_pool_key)
     support_persons = [p for p in persons if p.get("status") == "支援中"]
     dates = month_grid_dates(month)

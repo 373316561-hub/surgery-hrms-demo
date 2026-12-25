@@ -30,6 +30,8 @@ DOCTOR_PATTERNS = {
     "刘慧敏": ["门诊日", "手术日", "休", "手术日", "门诊日", "手术日", "休"],
     "宋佳音": ["休", "手术日", "门诊日", "病房夜班·二线", "休", "手术日", "急诊夜班·二线"],
     "孙晓萌": ["休", "手术日", "休", "病房夜班·一线", "休", "手术日", "急诊夜班·一线"],
+    # v0.55 原医助组长转岗医师：排在医生序列；周一门诊、其余工作日/周六手术跟台、周日休息（出门诊日不上手术跟台）
+    "马晓东": ["门诊日", "跟台", "跟台", "跟台", "跟台", "跟台", "休"],
 }
 
 # 3 处预设违规的固定注入位置（独立于月份长度和起始星期）
@@ -55,7 +57,11 @@ def generate_baseline(month, persons):
             cat = p["category"]
             if cat == "护士":
                 pat = CYCLE_PATTERNS.get(p["name"])
-                shift = pat[c] if pat else "休"
+                if p["name"] in ("高翔", "林小满"):
+                    # v0.55 原医助转岗护士：排到护士序列；手术日跟台、周六早班、周日休息（不排整行休）
+                    shift = "跟台" if wd < 5 else ("A" if wd == 5 else "休")
+                else:
+                    shift = pat[c] if pat else "休"
                 group = p.get("group_name") or "机动"
             elif cat == "医生":
                 pat = DOCTOR_PATTERNS.get(p["name"])
