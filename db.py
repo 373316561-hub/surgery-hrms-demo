@@ -235,7 +235,21 @@ CREATE TABLE IF NOT EXISTS performance_records (
     note TEXT DEFAULT '',
     generated_at TEXT,
     updated_at TEXT,
+    metric_adjusted INTEGER DEFAULT 0,
+    metric_adjust_reason TEXT DEFAULT '',
     PRIMARY KEY(month, person_id)
+);
+CREATE TABLE IF NOT EXISTS performance_metric_adjustments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    month TEXT NOT NULL,
+    person_id INTEGER NOT NULL,
+    field TEXT NOT NULL,
+    field_label TEXT DEFAULT '',
+    old_value REAL DEFAULT 0,
+    new_value REAL DEFAULT 0,
+    reason TEXT DEFAULT '',
+    operator TEXT DEFAULT '',
+    created_at TEXT
 );
 CREATE TABLE IF NOT EXISTS performance_status (
     month TEXT PRIMARY KEY,
@@ -924,6 +938,16 @@ def _migrate_schema(conn):
                 conn.execute("UPDATE %s SET shift='病房夜班·二线' WHERE shift='二线'" % _tbl)
         except Exception:
             pass
+    # v0.50：绩效指标人工调整标记列（已有库幂等加列；新表由 SCHEMA_SQL 创建）
+    try:
+        cols_pf = _table_columns(conn, "performance_records")
+        if cols_pf:
+            if "metric_adjusted" not in cols_pf:
+                conn.execute("ALTER TABLE performance_records ADD COLUMN metric_adjusted INTEGER DEFAULT 0")
+            if "metric_adjust_reason" not in cols_pf:
+                conn.execute("ALTER TABLE performance_records ADD COLUMN metric_adjust_reason TEXT DEFAULT ''")
+    except Exception:
+        pass
     # v0.49：智能排班初始设置与陈静育儿假预置（已有库补齐一次；全新库由 seed_database 写入）
     try:
         if _table_columns(conn, "ss_fixed_clinics") is not None and _table_columns(conn, "persons"):

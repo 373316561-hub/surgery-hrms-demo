@@ -25,7 +25,16 @@ FORMULA_TEXT = (
     "教学分（医生）= 带教规培学员数×2.0 + 授课课时×1.5，计入医生工作量分；"
     "仅主治及以上医师具备规培带教资格（档案中标注，带教规培学员数取档案发展记录，授课课时按当月教学活动主讲/主持场次×每次课时）。"
     "普通会诊分（医生）= 当日「病房白班·一线」名下登记的普通会诊次数×1.5（白班时段内其他科室发起的普通会诊，计入医生工作量分）。"
+    "绩效指标（手术台次、门诊量、管床数、病历数、护理工时、夜班数、质控分、跟台/跟诊次数、带教规培学员数、授课课时、普通会诊次数、质量加减分）支持审核人（科主任 / 护士长）人工调整：必填理由并留痕，系统按新指标重算工作量分、岗位均值与自动系数；其他人员仅可提交申诉，由审核人审核更改。"
 )
+METRIC_FIELDS = {
+    "医生": [("surgery_count", "手术台次"), ("clinic_visits", "门诊量(人次)"), ("managed_beds", "管床数"),
+             ("medical_records", "病历数"), ("teaching_trainees", "带教规培学员数"), ("teaching_hours", "授课课时"),
+             ("consult_count", "普通会诊次数"), ("quality_adjust", "质量加减分")],
+    "护士": [("nursing_hours", "护理工时(h)"), ("night_count", "夜班数"), ("quality_score", "质控分"),
+             ("quality_adjust", "质量加减分")],
+    "医助": [("follow_surgery", "跟台次数"), ("follow_clinic", "跟诊次数"), ("quality_adjust", "质量加减分")],
+}
 CATEGORY_ORDER = {"医生": 0, "护士": 1, "医助": 2}
 
 
@@ -361,7 +370,168 @@ def get_performance(month):
     return {"status": dict(st) if st else None, "records": recs}
 
 
+def metric_field_options(category):
+    """返回该类别人可人工调整的绩效指标 [(field,label)]。"""
+    return list(METRIC_FIELDS.get(category) or [])
+
+
+def get_metric_value(rec, field):
+    """读取记录中某指标当前值（quality_adjust 对应 performance_records.quality_score 质量加减分）。"""
+    if field == "quality_adjust":
+        return float(rec.get("quality_score") or 0.0)
+    m = rec.get("metrics")
+    if m is None:
+        try:
+            m = json.loads(rec.get("metrics_json") or "{}")
+        except Exception:
+            m = {}
+    try:
+        return float(m.get(field) if m.get(field) is not None else 0.0)
+    except Exception:
+        return 0.0
+
+
+def _calc_score_from_metrics(category, metrics):
+    m = metrics or {}
+    if category == "医生":
+        return round(float(m.get("surgery_count") or 0) * 2.0 + float(m.get("clinic_visits") or 0) * 0.1
+                     + float(m.get("managed_beds") or 0) * 1.5 + float(m.get("medical_records") or 0) * 0.5
+                     + float(m.get("teaching_score") or 0) + float(m.get("consult_score") or 0), 2)
+    if category == "护士":
+        return round(float(m.get("nursing_hours") or 0) * 0.5 + float(m.get("night_count") or 0) * 4.0
+                     + float(m.get("quality_score") or 0) * 0.4, 2)
+    return round(10.0 + float(m.get("follow_surgery") or 0) * 2.0 + float(m.get("follow_clinic") or 0) * 2.0, 2)
+
+
+def list_metric_adjustments(month=None, limit=100):
+    sql = ("SELECT a.*, p.name AS person_name, p.category FROM performance_metric_adjustments a "
+           "JOIN persons p ON p.id=a.person_id WHERE 1=1")
+    args = []
+    if month:
+        sql += " AND a.month=?"
+        args.append(month)
+    sql += " ORDER BY a.id DESC"
+    if limit:
+        sql += " LIMIT %d" % int(limit)
+    with db.db() as conn:
+        return db.rows_to_dicts(conn.execute(sql, args).fetchall())
+
+
+def adjust_metric(month, person_id, field, new_value, reason, operator, log=True):
+    """审核人（科主任 / 护士长）人工调整绩效指标：必填理由并留痕；重算工作量分、岗位均值、自动系数/最终系数。"""
+    if operator not in ("科主任", "护士长", "陈志远", "吴雅芳"):
+        return {"ok": False, "msg": "仅审核人（科主任 / 护士长）可人工调整绩效指标；其他人员请提交申诉。"}
+    reason = (reason or "").strip()
+    if not reason:
+        return {"ok": False, "msg": "人工调整绩效指标必须填写理由。"}
+    person = db.get_person(person_id)
+    if person is None:
+        return {"ok": False, "msg": "人员不存在。"}
+    try:
+        new_val = float(new_value)
+    except Exception:
+        return {"ok": False, "msg": "调整值必须是数字。"}
+    if new_val != new_val or new_val in (float("inf"), float("-inf")):
+        return {"ok": False, "msg": "调整值无效。"}
+    category = person.get("category") or ""
+    opt_map = dict(metric_field_options(category))
+    if field not in opt_map:
+        return {"ok": False, "msg": "该类别不支持调整指标「%s」。" % field}
+    label = opt_map[field]
+    if field == "quality_adjust":
+        if new_val < -20 or new_val > 20:
+            return {"ok": False, "msg": "质量加减分须在 -20 至 20 之间。"}
+        new_val = round(new_val, 1)
+    else:
+        if new_val < 0:
+            return {"ok": False, "msg": "%s 不能为负数。" % label}
+        if field in ("teaching_hours",):
+            new_val = round(new_val, 1)
+        elif field in ("quality_score",):
+            new_val = round(new_val, 1)
+            if new_val > 100:
+                return {"ok": False, "msg": "质控分须在 0–100 之间。"}
+        else:
+            new_val = int(round(new_val))
+    now = db.now_str()
+    with db.db() as conn:
+        r = conn.execute(
+            "SELECT r.*, p.name, p.category, p.title FROM performance_records r JOIN persons p ON p.id=r.person_id WHERE r.month=? AND r.person_id=?",
+            (month, person_id)).fetchone()
+        if r is None:
+            return {"ok": False, "msg": "该月尚未生成绩效汇总，请先生成。"}
+        rec = dict(r)
+        if rec.get("status") != "在岗":
+            return {"ok": False, "msg": "%s 当前状态为「%s」，不参与在岗绩效指标调整。" % (person["name"], rec.get("status"))}
+        try:
+            metrics = json.loads(rec.get("metrics_json") or "{}")
+        except Exception:
+            metrics = {}
+        old_val = get_metric_value(rec, field)
+        if abs(old_val - new_val) < 1e-9:
+            return {"ok": False, "msg": "新值与当前值相同，无需调整。"}
+        old_score = float(rec.get("workload_score") or 0.0)
+        old_auto = float(rec.get("auto_coef") or 1.0)
+        old_final = float(rec.get("final_coef") or 1.0)
+        old_quality_col = float(rec.get("quality_score") or 0.0)
+        if field == "quality_adjust":
+            new_quality_col = round(new_val, 1)
+        else:
+            new_quality_col = old_quality_col
+            metrics[field] = new_val
+            if field == "teaching_trainees":
+                metrics["teaching_score"] = round(float(metrics.get("teaching_trainees") or 0) * 2.0
+                                                  + float(metrics.get("teaching_hours") or 0) * 1.5, 2)
+            elif field == "teaching_hours":
+                metrics["teaching_score"] = round(float(metrics.get("teaching_trainees") or 0) * 2.0
+                                                  + float(metrics.get("teaching_hours") or 0) * 1.5, 2)
+            elif field == "consult_count":
+                metrics["consult_score"] = round(float(metrics.get("consult_count") or 0) * 1.5, 2)
+        new_score = _calc_score_from_metrics(category, metrics)
+        conn.execute(
+            "UPDATE performance_records SET metrics_json=?, workload_score=?, quality_score=?, metric_adjusted=1, metric_adjust_reason=?, updated_at=? "
+            "WHERE month=? AND person_id=?",
+            (json.dumps(metrics, ensure_ascii=False), new_score, new_quality_col, reason, now, month, person_id))
+        # 重算各岗位均值与自动系数（人工调整过最终系数者保留最终系数）
+        all_recs = db.rows_to_dicts(conn.execute(
+            "SELECT r.*, p.category FROM performance_records r JOIN persons p ON p.id=r.person_id WHERE r.month=?", (month,)).fetchall())
+        means = {}
+        for cat in ("医生", "护士", "医助"):
+            vals = [float(x.get("workload_score") or 0.0) for x in all_recs if x["category"] == cat and x.get("status") == "在岗"]
+            means[cat] = round(sum(vals) / len(vals), 2) if vals else 0.0
+        new_auto = new_final = old_auto
+        for x in all_recs:
+            cat = x["category"]
+            if x.get("status") != "在岗":
+                continue
+            mean = means.get(cat, 0.0)
+            auto = _calc_coef(float(x.get("workload_score") or 0.0), mean,
+                              float(x.get("quality_score") or 0.0), float(x.get("attendance_deduction") or 0.0))
+            final = float(x.get("final_coef") or 1.0) if int(x.get("manual_adjusted") or 0) == 1 else auto
+            conn.execute("UPDATE performance_records SET role_mean=?, auto_coef=?, final_coef=? WHERE month=? AND person_id=?",
+                         (mean, auto, final, month, x["person_id"]))
+            if x["person_id"] == person_id:
+                new_auto, new_final = auto, final
+        conn.execute(
+            "INSERT INTO performance_metric_adjustments (month, person_id, field, field_label, old_value, new_value, reason, operator, created_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?)",
+            (month, person_id, field, label, old_val, new_val, reason, operator, now))
+        if log:
+            db.add_log(operator, "绩效", "人工调整绩效指标", target="%s %s" % (month, person["name"]),
+                       old_value="%s：%s" % (label, ("%g" % old_val)), new_value="%s：%s" % (label, ("%g" % new_val)),
+                       reason=reason,
+                       detail="审核人（%s）人工调整绩效指标并留痕；工作量分 %g→%g；自动系数 %.3f→%.3f；最终系数 %.3f→%.3f%s" % (
+                           operator, old_score, new_score, old_auto, new_auto, old_final, new_final,
+                           "（已人工调整系数，保留最终系数）" if abs(old_final - new_final) < 1e-9 and abs(old_final - old_auto) > 1e-9 else ""),
+                       conn=conn)
+    return {"ok": True, "field": field, "label": label, "old": old_val, "new": new_val,
+            "workload_old": old_score, "workload_new": new_score, "auto_old": old_auto, "auto_new": new_auto,
+            "final_old": old_final, "final_new": new_final}
+
+
 def adjust_coefficient(month, person_id, new_coef, reason, operator, log=True):
+    if operator not in ("科主任", "护士长", "陈志远", "吴雅芳"):
+        return {"ok": False, "msg": "仅审核人（科主任 / 护士长）可人工调整绩效系数。"}
     reason = (reason or "").strip()
     if not reason:
         return {"ok": False, "msg": "人工调整系数必须填写理由。"}
@@ -493,13 +663,15 @@ def export_csv(month):
             "最终系数": r["final_coef"],
             "是否人工调整": "是" if r["manual_adjusted"] else "否",
             "调整理由": r.get("adjust_reason") or "",
+            "指标人工调整": "是" if int(r.get("metric_adjusted") or 0) == 1 else "否",
+            "指标调整理由": r.get("metric_adjust_reason") or "",
             "支援补贴(元/月)": r.get("subsidy") or 0,
             "说明": r.get("note") or "",
         })
     cols = ["月份", "姓名", "类别", "职称", "护士层级", "状态", "手术台次", "门诊量(人次)", "管床数", "病历数",
             "护理工时(h)", "夜班数", "质控分", "跟台次数", "跟诊次数", "带教资格", "带教规培学员数", "授课课时", "教学分",
             "普通会诊次数", "会诊分", "工作量分", "岗位均值", "质量加减分",
-            "考勤扣分", "自动系数", "最终系数", "是否人工调整", "调整理由", "支援补贴(元/月)", "说明"]
+            "考勤扣分", "自动系数", "最终系数", "是否人工调整", "调整理由", "指标人工调整", "指标调整理由", "支援补贴(元/月)", "说明"]
     df = pd.DataFrame(out_rows, columns=cols)
     return df.to_csv(index=False).encode("utf-8-sig")
 

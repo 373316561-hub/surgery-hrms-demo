@@ -4759,7 +4759,7 @@ def page_performance():
                     set_flash("error", res["msg"])
                 st.rerun()
     else:
-        html('<div class="info-box">绩效汇总、系数调整、公示与申诉处理由科主任（陈志远）办理；员工可提交申诉。</div>')
+        html('<div class="info-box">绩效汇总、系数调整、公示与申诉处理由科主任（陈志远）办理；员工可提交申诉。绩效指标与系数人工调整由审核人（科主任 陈志远 / 护士长 吴雅芳）审核更改并留痕；其他人员仅可对本人绩效提交申诉。</div>')
     if data["status"] is not None:
         pst_time = data["status"].get("published_at") or ""
         pst_by = data["status"].get("published_by") or ""
@@ -4807,6 +4807,8 @@ def page_performance():
             note = r.get("note") or ""
             if r.get("manual_adjusted"):
                 note = (note + "；" if note else "") + "人工调整理由：" + (r.get("adjust_reason") or "")
+            if int(r.get("metric_adjusted") or 0) == 1:
+                note = (note + "；" if note else "") + "指标人工调整：" + (r.get("metric_adjust_reason") or "")
             # 展示层统一为字符串列（Arrow 序列化安全）；本岗位不适用/支援中/离职的指标单元格为空串，避免显示 None
             active = (r["status"] == "在岗")
 
@@ -4832,15 +4834,64 @@ def page_performance():
                 "考勤扣分": ("%.0f" % float(r["attendance_deduction"] or 0)) if active else "",
                 "自动系数": "%.3f" % float(r["auto_coef"]), "最终系数": "%.3f" % float(r["final_coef"]),
                 "已人工调整": "是" if r["manual_adjusted"] else "否",
+                "指标人工调整": "是" if int(r.get("metric_adjusted") or 0) == 1 else "否",
                 "支援补贴(元/月)": ("%.0f" % float(r.get("subsidy") or 0)) if float(r.get("subsidy") or 0) > 0 else "",
                 "说明": str(note or ""),
             })
         st.dataframe(pd.DataFrame(trows), use_container_width=True, hide_index=True)
         rec_names = [r["name"] for r in data["records"]]
+        rec_by_name = {r["name"]: r for r in data["records"]}
 
         if is_approver():
-            st.subheader("科主任人工调整系数（原系数 → 新系数，必填理由，留痕）")
-            rec_by_name = {r["name"]: r for r in data["records"]}
+            st.subheader("审核人（科主任 / 护士长）人工调整绩效指标（原值 → 新值，必填理由，留痕）")
+            html('<div class="small-note" style="margin-bottom:6px;">可人工调整手术台次、门诊量、管床数、病历数、护理工时、夜班数、质控分、跟台/跟诊次数、带教规培学员数、授课课时、普通会诊次数、质量加减分；保存后按新指标自动重算工作量分、岗位均值与自动系数（已人工调整最终系数的保留最终系数）。其他人员仅可对本人的绩效提交申诉，由科主任 / 护士长审核后在此更改并留痕。</div>')
+            _editable_names = [r["name"] for r in data["records"] if r["status"] == "在岗"]
+            if not _editable_names:
+                _editable_names = rec_names[:]
+            if ss.get("perf_metric_person") not in _editable_names:
+                ss["perf_metric_person"] = _editable_names[0] if _editable_names else ""
+            mm1, mm2, mm3 = st.columns([1.3, 1.4, 1.3])
+            _pm_name = mm1.selectbox("调整人员", _editable_names, key="perf_metric_person")
+            _pm_rec = rec_by_name.get(_pm_name) or {}
+            _fopts = performance.metric_field_options(_pm_rec.get("category") or "")
+            _fmap = dict(_fopts)
+            _fkeys = [x[0] for x in _fopts]
+            if ss.get("perf_metric_field") not in _fkeys:
+                ss["perf_metric_field"] = _fkeys[0] if _fkeys else ""
+            _mfield = mm2.selectbox("调整指标", _fkeys, format_func=lambda k: _fmap.get(k, k), key="perf_metric_field") if _fkeys else ""
+            _mcur = performance.get_metric_value(_pm_rec, _mfield) if _mfield else 0.0
+            _mstep = 0.1 if _mfield in ("quality_adjust", "teaching_hours", "quality_score") else 1.0
+            _mmin = -20.0 if _mfield == "quality_adjust" else 0.0
+            _mmax = 20.0 if _mfield == "quality_adjust" else (100.0 if _mfield == "quality_score" else 100000.0)
+            _mval_key = "perf_metric_val_%s_%s_%s" % (month, _pm_rec.get("person_id"), _mfield)
+            _mnew = mm3.number_input("新值（当前 %g）" % _mcur, min_value=_mmin, max_value=_mmax, value=float(_mcur),
+                                     step=_mstep, format="%.1f" if _mstep < 1 else "%.0f", key=_mval_key) if _mfield else 0.0
+            _mr1, _mr2 = st.columns([3.6, 1.4])
+            _mreason = _mr1.text_input("指标调整理由（必填，留痕）", key="perf_metric_reason",
+                                       placeholder="例如：核对手术排台后补录 2 台手术 / 夜班实际 9 个")
+            _mr2.write(""); _mr2.write("")
+            if _mr2.button("保存指标调整", type="primary", key="btn_perf_metric_adj", use_container_width=True):
+                _mres = performance.adjust_metric(month, _pm_rec.get("person_id") or 0, _mfield, _mnew, _mreason, op())
+                if _mres.get("ok"):
+                    set_flash("success", "已人工调整 %s 绩效指标「%s」：%g → %g（理由：%s）；工作量分 %g → %g，自动系数 %.3f → %.3f，最终系数 %.3f → %.3f，已留痕。" % (
+                        _pm_name, _mres.get("label"), _mres.get("old"), _mres.get("new"), _mreason.strip(),
+                        _mres.get("workload_old"), _mres.get("workload_new"), _mres.get("auto_old"), _mres.get("auto_new"),
+                        _mres.get("final_old"), _mres.get("final_new")))
+                    clear_widget_state("perf_metric_reason")
+                else:
+                    set_flash("error", _mres.get("msg") or "指标调整失败")
+                st.rerun()
+            _mhist = performance.list_metric_adjustments(month, limit=50)
+            if _mhist:
+                st.markdown("**绩效指标人工调整留痕**")
+                _mh_rows = [{"时间": x.get("created_at") or "", "人员": x.get("person_name") or "",
+                             "指标": x.get("field_label") or x.get("field") or "",
+                             "原值": "%g" % float(x.get("old_value") or 0), "新值": "%g" % float(x.get("new_value") or 0),
+                             "调整人": x.get("operator") or "", "理由": x.get("reason") or ""} for x in _mhist]
+                st.dataframe(pd.DataFrame(_mh_rows), use_container_width=True, hide_index=True)
+                export_button(pd.DataFrame(_mh_rows), "绩效指标人工调整留痕_%s.csv" % month, "btn_perf_metric_hist_export")
+
+            st.subheader("审核人（科主任 / 护士长）人工调整最终系数（原系数 → 新系数，必填理由，留痕）")
             if "perf_adj_person" not in ss or ss.get("perf_adj_person") not in rec_names:
                 ss["perf_adj_person"] = rec_names[0] if rec_names else ""
             p1, p2, p3, p4 = st.columns([1.2, 1.1, 2.2, 1.1])
@@ -4882,9 +4933,17 @@ def page_performance():
         if pst != "已公示":
             html('<div class="info-box">该月绩效尚未公示；点击上方「公示绩效」后即可提交申诉。</div>')
         a1, a2, a3 = st.columns([1.2, 2.6, 1.1])
-        if "perf_appeal_person" not in ss or ss.get("perf_appeal_person") not in rec_names:
-            ss["perf_appeal_person"] = rec_names[0] if rec_names else ""
-        ap_name = a1.selectbox("申诉人员", rec_names, key="perf_appeal_person")
+        _my_name = ss.get("auth_name") or ""
+        if is_approver():
+            _ap_opts = rec_names
+            _ap_label = "申诉人员"
+        else:
+            _ap_opts = [_my_name] if _my_name in rec_names else rec_names[:1]
+            _ap_label = "申诉人员（仅本人）"
+            html('<div class="small-note">其他人员仅可对本人绩效提交申诉，由科主任 / 护士长审核后更改指标或系数并留痕。</div>')
+        if "perf_appeal_person" not in ss or ss.get("perf_appeal_person") not in _ap_opts:
+            ss["perf_appeal_person"] = _ap_opts[0] if _ap_opts else ""
+        ap_name = a1.selectbox(_ap_label, _ap_opts, key="perf_appeal_person")
         ap_reason = a2.text_input("申诉理由（必填）", key="perf_appeal_reason", placeholder="例如：本月夜班数与实际不符，申请复核")
         if a3.button("提交申诉", key="btn_perf_appeal", use_container_width=True):
             ap_p = db.get_person_by_name(ap_name)
