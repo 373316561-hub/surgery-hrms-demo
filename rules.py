@@ -44,7 +44,7 @@ RULE_LABELS = {
     "rest_after_night": "夜班后强制休息（次日休）",
     "n2_daily_coverage": "N2+ 每日覆盖（每组每天至少 1 名 N2+ 在岗）",
     "n0_night_needs_n2": "N0 夜班需同组 N2+ 带教",
-    "sun_needs_second_line": "孙晓萌不单独值病房夜班/急诊夜班一线（须有二线听班）",
+    "sun_needs_second_line": "孙晓萌不单独值夜班/急诊一线（须有二线听班）",
     "surgery_clinic_mutex": "手术日/门诊日互斥",
     "assistant_follow": "医助跟随规则（组内主治及以上手术/门诊）",
     "support_excluded": "支援中不排班",
@@ -79,6 +79,18 @@ DOCTOR_SHIFTS = ["手术日", "门诊日", "教学"] + DOCTOR_DUTY_SHIFTS + ["�
 NURSE_SHIFTS = ["A", "P", "N", "休"]
 ASSISTANT_SHIFTS = ["跟台", "跟诊", "休"]
 NIGHT_STATES = {"护士": {"N"}, "医生": set(DOCTOR_NIGHT_SHIFTS) | {"夜班", "急诊"}}
+# v0.51 医生班种显示简称（简洁明了；二线班不分白班/夜班，统一为 24 小时值班的「二线」）
+SHIFT_SHORT_NAMES = {
+    "病房白班·一线": "一线", "病房夜班·一线": "一线",
+    "急诊夜班·一线": "急诊", "急诊夜班·二线": "急诊",
+    "病房白班·二线": "二线", "病房夜班·二线": "二线",
+}
+SECOND_LINE_24H_SHIFTS = ("病房白班·二线", "病房夜班·二线", "急诊夜班·二线")
+
+
+def short_shift_name(shift):
+    """医生新旧班种统一简称为两字：一线 / 二线 / 急诊（未匹配的原样返回）。"""
+    return SHIFT_SHORT_NAMES.get(shift or "", shift or "")
 
 LEVEL_ORDER = {"N0": 0, "N1": 1, "N2": 2, "N3": 3, "N4": 4}
 TITLE_ORDER = {"主任医师": 4, "副主任医师": 3, "主治医师": 2, "住院医师": 1,

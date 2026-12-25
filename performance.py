@@ -24,7 +24,7 @@ FORMULA_TEXT = (
     "门诊量、护理工时、夜班数、跟台/跟诊次数由该月排班自动计算；考勤扣分来自考勤异常（核销/补卡通过后取消）。"
     "教学分（医生）= 带教规培学员数×2.0 + 授课课时×1.5，计入医生工作量分；"
     "仅主治及以上医师具备规培带教资格（档案中标注，带教规培学员数取档案发展记录，授课课时按当月教学活动主讲/主持场次×每次课时）。"
-    "普通会诊分（医生）= 当日「病房白班·一线」名下登记的普通会诊次数×1.5（白班时段内其他科室发起的普通会诊，计入医生工作量分）。"
+    "普通会诊分（医生）= 当日「一线」名下登记的普通会诊次数×1.5（白班时段内其他科室发起的普通会诊，计入医生工作量分）。"
     "绩效指标（手术台次、门诊量、管床数、病历数、护理工时、夜班数、质控分、跟台/跟诊次数、带教规培学员数、授课课时、普通会诊次数、质量加减分）支持审核人（科主任 / 护士长）人工调整：必填理由并留痕，系统按新指标重算工作量分、岗位均值与自动系数；其他人员仅可提交申诉，由审核人审核更改。"
 )
 METRIC_FIELDS = {
@@ -116,7 +116,7 @@ def teaching_metrics(person, month, sessions=None):
 
 
 def white_day_first_line_doctor(work_date):
-    """返回某日「病房白班·一线」排班医生（当日白班时段一线执行者）。"""
+    """返回某日「一线」排班医生（当日白班时段一线执行者；兼容旧「病房白班·一线」）。"""
     month = str(work_date)[:7]
     try:
         rows = sch.get_month_rows(month)
@@ -184,7 +184,7 @@ def register_consult(work_date, consult_time, requesting_dept, patient_name, not
     note_txt = (note or "").strip()
     doc = white_day_first_line_doctor(wd)
     if doc is None:
-        return {"ok": False, "msg": "当日（%s）未排「病房白班·一线」/「一线」，无法登记普通会诊。" % wd}
+        return {"ok": False, "msg": "当日（%s）未排「一线」，无法登记普通会诊。" % wd}
     month = wd[:7]
     _shift_label = "病房白班·一线"
     try:
