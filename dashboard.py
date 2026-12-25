@@ -25,7 +25,24 @@ def _published_sources():
             "SELECT period_key, start_date, end_date, status, published_at, published_by FROM bw_periods WHERE status='已发布' ORDER BY period_key").fetchall())
         for m in months:
             month = m.get("month") or ""
-            dts = db.month_dates(month) if month else []
+            if not month:
+                continue
+            if biweek.is_valid_period_key(month):
+                dts = [db.parse_date(x) for x in biweek.period_dates(month)]
+                start, end = dts[0].isoformat(), dts[-1].isoformat()
+                rows = db.rows_to_dicts(conn.execute(
+                    "SELECT person_id, work_date, shift, group_name FROM schedule_rows WHERE month=? ORDER BY work_date, person_id",
+                    (month,)).fetchall())
+                sources.append({
+                    "kind": "双周排班", "key": month,
+                    "label": "%s ~ %s 智能双周排班" % (start, end),
+                    "start": start, "end": end,
+                    "published_at": m.get("published_at") or "",
+                    "published_by": m.get("published_by") or "",
+                    "rows": rows, "smart": True,
+                })
+                continue
+            dts = db.month_dates(month)
             if not dts:
                 continue
             start, end = dts[0].isoformat(), dts[-1].isoformat()
@@ -62,8 +79,9 @@ def _published_sources():
 
 
 def _source_rank(src):
-    # 同一发布时间：月度排班优先于双周排班；再按起始日期取较新
-    return (src.get("published_at") or "", 1 if src.get("kind") == "月度排班" else 0, src.get("start") or "")
+    # 同一发布时间：月度排班优先于旧双周；新智能双周排班优先；再按起始日期取较新
+    kind_pri = 2 if src.get("smart") else (1 if src.get("kind") == "月度排班" else 0)
+    return (src.get("published_at") or "", kind_pri, src.get("start") or "")
 
 
 def _source_meta(src):

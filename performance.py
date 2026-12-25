@@ -10,6 +10,7 @@ import rules
 import scheduler as sch
 import attendance
 import support
+import biweek
 
 PERF_STATUS_DRAFT = "草稿"
 PERF_STATUS_PUBLIC = "已公示"
@@ -270,23 +271,48 @@ def _calc_coef(score, role_mean, quality, deduction):
     return round(c, 3)
 
 
+def _schedule_rows_for_key(key):
+    """绩效汇总读取排班行：双周周期 key 直接读取；自然月无月度排班时回落读取该月内智能排班双周周期行。"""
+    rows = sch.get_month_rows(key)
+    if rows:
+        return rows, True
+    if not biweek.is_valid_period_key(key):
+        try:
+            dts = db.month_dates(key)
+            with db.db() as conn:
+                rows = db.rows_to_dicts(conn.execute(
+                    "SELECT * FROM schedule_rows WHERE work_date BETWEEN ? AND ? ORDER BY work_date, person_id",
+                    (dts[0].isoformat(), dts[-1].isoformat())).fetchall())
+            return rows, len(rows) > 0
+        except Exception:
+            return [], False
+    return [], False
+
+
 def generate_performance(month, operator, log=True):
-    if sch.get_month_status(month) is None:
-        return {"ok": False, "msg": "该月暂无排班，无法自动汇总工作量。请先生成或发布该月排班。"}
+    rows, _has_rows = _schedule_rows_for_key(month)
+    if sch.get_month_status(month) is None and not _has_rows:
+        return {"ok": False, "msg": "该周期/月份暂无排班，无法自动汇总工作量。请先生成或发布排班。"}
     persons = db.get_persons()
-    rows = sch.get_month_rows(month)
-    ex_list = attendance.list_exceptions(month)
+    _mk = str(month)[:7] if len(str(month)) >= 7 else str(month)
+    ex_list = attendance.list_exceptions(_mk)
     try:
         import twolayer as tl
-        tsessions = tl.teaching_sessions(month, persons)
+        tsessions = tl.teaching_sessions(_mk, persons)
     except Exception:
         tsessions = []
+    _is_period = biweek.is_valid_period_key(month)
+    if _is_period:
+        _pdates = biweek.period_dates(month)
+        _days_for_support = len(_pdates)
+    else:
+        _days_for_support = db.month_days(_mk)
     now = db.now_str()
     calc = []
     for p in persons:
         if p["status"] == "支援中":
             info = get_support_info(p["id"])
-            days = db.month_days(month)
+            days = _days_for_support
             if info:
                 daily = float(info.get("daily_allowance") or 0)
                 transport = float(info.get("transport_allowance") or 0)

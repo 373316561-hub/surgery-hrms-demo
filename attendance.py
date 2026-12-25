@@ -266,8 +266,9 @@ def _sync_day_exceptions(person_id, work_date, daily, operator="系统", month=N
 
 
 def _sched_shift(conn, month, person_id, work_date):
-    r = conn.execute("SELECT shift FROM schedule_rows WHERE month=? AND person_id=? AND work_date=?",
-                     (month, person_id, work_date)).fetchone()
+    """按日期读取排班基准（同时兼容旧月度 key 与新智能排班双周周期 key）。"""
+    r = conn.execute("SELECT shift FROM schedule_rows WHERE person_id=? AND work_date=? ORDER BY id DESC LIMIT 1",
+                     (person_id, work_date)).fetchone()
     return r["shift"] if r else ""
 
 
@@ -980,8 +981,8 @@ def record_backup_callin(person_id, work_date, operator, clock_in="08:00", clock
     wd = db.parse_date(work_date).isoformat()
     month = wd[:7]
     with db.db() as conn:
-        bk = conn.execute("SELECT * FROM ss_nurse_backup_daily WHERE month=? AND work_date=? AND person_id=?",
-                          (month, wd, person_id)).fetchone()
+        bk = conn.execute("SELECT * FROM ss_nurse_backup_daily WHERE work_date=? AND person_id=?",
+                          (wd, person_id)).fetchone()
     if bk is None:
         return {"ok": False, "msg": "该护士当日不在备班名单中，不能登记返岗。"}
     cin_raw = (clock_in or "08:00").strip()

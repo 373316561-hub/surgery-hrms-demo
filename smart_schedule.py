@@ -7,6 +7,7 @@ import calendar
 import json
 from datetime import date, timedelta
 
+import biweek
 import db
 import rules
 
@@ -79,15 +80,58 @@ PRESET_XULILI_DAY = 9
 # ---------------------------------------------------------------------------
 # 基础工具
 # ---------------------------------------------------------------------------
-def default_month():
-    """默认演示月：下下自然月（当前 2027-02，与预置 2 月可用性一致）。"""
+def _is_period_key(key):
+    return biweek.is_valid_period_key(str(key or "")) if key else False
+
+
+def default_period():
+    """默认演示双周周期（14 天，周一至周日）：下下自然月月中所在周期（当前 2027-02-08 ~ 2027-02-21）。"""
     try:
-        return db.add_months(date.today().replace(day=1), 2).strftime("%Y-%m")
+        base = db.add_months(date.today().replace(day=1), 2)
+        return biweek.period_key_for(base + timedelta(days=14))
     except Exception:
-        return "2027-02"
+        return "2027-02-08"
+
+
+def default_month():
+    """兼容旧函数名：v0.57 起智能排班按双周（14 天）排班，返回默认周期起始日。"""
+    return default_period()
+
+
+def list_period_options(n=2):
+    """周期选择列表：默认周期前后各 n 个双周周期（周一为起始日）。"""
+    try:
+        base = db.parse_date(default_period())
+    except Exception:
+        base = date(2027, 2, 8)
+    return sorted(((base + timedelta(days=14 * i)).isoformat() for i in range(-n, n + 1)))
+
+
+def period_label(key):
+    if _is_period_key(key):
+        end = (db.parse_date(key) + timedelta(days=13)).isoformat()
+        return "%s ~ %s（双周·14天）" % (key, end)
+    return str(key or "")
+
+
+def period_bounds(key):
+    if _is_period_key(key):
+        start = db.parse_date(key)
+        return start, start + timedelta(days=13)
+    ds = month_dates(key)
+    return ds[0], ds[-1]
+
+
+def _prev_period_key(key):
+    if _is_period_key(key):
+        return (db.parse_date(key) - timedelta(days=14)).isoformat()
+    return db.add_months(date(int(str(key)[:4]), int(str(key)[5:7]), 1), -1).strftime("%Y-%m")
 
 
 def month_dates(month):
+    """双周周期 key（YYYY-MM-DD，周一，14 天）返回该周期 14 天；兼容旧 YYYY-MM 返回整月。"""
+    if _is_period_key(month):
+        return [db.parse_date(x) for x in biweek.period_dates(month)]
     y, m = [int(x) for x in str(month).split("-")]
     nd = calendar.monthrange(y, m)[1]
     return [date(y, m, d) for d in range(1, nd + 1)]
@@ -332,6 +376,10 @@ def availability_entries(month):
             "SELECT o.*, p.name AS person_name, p.category, p.group_name FROM business_outings o "
             "JOIN persons p ON p.id=o.person_id WHERE o.status='有效' AND o.start_date<=? AND o.end_date>=? ORDER BY o.start_date, o.id",
             (me, ms)).fetchall())
+        preplans = db.rows_to_dicts(conn.execute(
+            "SELECT c.*, p.name AS person_name_live, p.category, p.group_name FROM preplan_conditions c "
+            "LEFT JOIN persons p ON p.id=c.person_id WHERE c.status='有效' AND c.start_date<=? AND c.end_date>=? ORDER BY c.start_date, c.id",
+            (me, ms)).fetchall())
         persons_all = db.rows_to_dicts(conn.execute("SELECT * FROM persons ORDER BY id").fetchall())
     for lv in leaves:
         try:
@@ -366,6 +414,24 @@ def availability_entries(month):
             "label": C_OUT, "start_date": sd.isoformat(), "end_date": ed.isoformat(),
             "overlap_dates": ov, "days": len(ov), "note": o.get("detail") or "",
         })
+    for c in preplans:
+        try:
+            sd = max(db.parse_date(c["start_date"]), dates[0])
+            ed = min(db.parse_date(c["end_date"]), dates[-1])
+        except Exception:
+            continue
+        if ed < sd:
+            continue
+        ov = [(sd + timedelta(days=i)).isoformat() for i in range((ed - sd).days + 1)]
+        rt = c.get("reason_type") or "其他不可排班事项"
+        label = {"休假": "休假", "外出开会": C_OUT, "外出学习": C_OUT, "支教": "支教"}.get(rt, "登记")
+        entries.append({
+            "person_id": c["person_id"], "person_name": c.get("person_name_live") or c.get("person_name") or "",
+            "category": c.get("category") or "", "group_name": c.get("group_name") or "",
+            "source": "排班前登记", "reason": rt, "label": label,
+            "start_date": sd.isoformat(), "end_date": ed.isoformat(), "overlap_dates": ov,
+            "days": len(ov), "note": c.get("detail") or "",
+        })
     for p in persons_all:
         if p.get("status") == "在岗":
             continue
@@ -384,7 +450,7 @@ def availability_entries(month):
 def availability_map(month):
     """(person_id, date) -> availability entry；优先级：休假 > 外出 > 支援/离岗。"""
     amap = {}
-    prio = {"已批准休假（请休假模块）": 3, "公务外出登记": 2, "人员状态（派遣支援模块）": 1}
+    prio = {"已批准休假（请休假模块）": 5, "排班前登记": 4, "公务外出登记": 3, "人员状态（派遣支援模块）": 1}
     for e in availability_entries(month):
         for ds in e.get("overlap_dates") or []:
             k = (e["person_id"], ds)
@@ -1352,7 +1418,7 @@ def _generate_rotation(month, operator, cfg=None):
         interval = 2
     weeks = _week_groups(month)
     # 读取上月最后周次用于跨月间隔（若存在）
-    prev_month = db.add_months(date(int(month[:4]), int(month[5:7]), 1), -1).strftime("%Y-%m")
+    prev_month = _prev_period_key(month)
     last_week = {}
     try:
         with db.db() as conn:
@@ -1434,13 +1500,12 @@ def _generate_rotation(month, operator, cfg=None):
     _set_nurse_base_shifts(month, persons, avail, cells, dates)
     # 预置违规①②（护士）
     preset_notes = []
-    y, m = [int(x) for x in month.split("-")]
-    ndays = calendar.monthrange(y, m)[1]
+    _by_day = {d.day: d for d in dates}
     p_yang = next((p for p in persons if p["name"] == "杨柳" and p.get("status") == "在岗"), None)
-    if p_yang is not None and all(1 <= dd <= ndays for dd in PRESET_YANGLIU_DAYS):
+    if p_yang is not None and all(dd in _by_day for dd in PRESET_YANGLIU_DAYS) and len({_by_day[dd].month for dd in PRESET_YANGLIU_DAYS}) == 1:
         ok_av = True
         for dd in PRESET_YANGLIU_DAYS:
-            ds = date(y, m, dd).isoformat()
+            ds = _by_day[dd].isoformat()
             if (p_yang["id"], ds) in avail:
                 ok_av = False
             else:
@@ -1449,13 +1514,13 @@ def _generate_rotation(month, operator, cfg=None):
                     ok_av = False
         if ok_av:
             for dd in PRESET_YANGLIU_DAYS:
-                ds = date(y, m, dd).isoformat()
+                ds = _by_day[dd].isoformat()
                 c = cells[(p_yang["id"], ds)]
                 c["am"] = C_BIG_NIGHT; c["pm"] = C_BIG_NIGHT; c["night"] = ""
             preset_notes.append("① 杨柳 %d–%d 日连续大夜 3 个（超过连续夜班上限）" % (PRESET_YANGLIU_DAYS[0], PRESET_YANGLIU_DAYS[-1]))
     p_xu = next((p for p in persons if p["name"] == "徐丽丽" and p.get("status") == "在岗"), None)
-    if p_xu is not None and 1 <= PRESET_XULILI_DAY <= ndays:
-        ds = date(y, m, PRESET_XULILI_DAY).isoformat()
+    if p_xu is not None and PRESET_XULILI_DAY in _by_day:
+        ds = _by_day[PRESET_XULILI_DAY].isoformat()
         if (p_xu["id"], ds) not in avail:
             c = cells.get((p_xu["id"], ds))
             if c is not None:
@@ -2235,48 +2300,59 @@ def apply_swap(month, person_a, person_b, work_date, operator, forced=False, rea
 # 请休假替班联动（新排班路径）
 # ---------------------------------------------------------------------------
 def assignments_for_leave(person_id, ds):
-    """返回某人在某日的实际工作班次列表（新排班；含白天+夜间双班拆分为多个 target）。"""
-    month = ds[:7]
+    """返回某人在某日的实际工作班次列表（智能排班双周周期；含白天+夜间双班拆分为多个 target）。"""
+    key = managed_key_for_date(ds)
     p = db.get_person(person_id)
     if p is None or p.get("status") != "在岗":
         return []
-    cells = _load_cells(month)
-    avail = availability_map(month)
+    cells = _load_cells(key)
+    avail = availability_map(key)
     eff = _effective_cell(cells, avail, person_id, ds)
     if eff.get("unavailable"):
         return []
+    scope = "双周" if _is_period_key(key) else "月度"
+    pkey = key if _is_period_key(key) else ""
     out = []
     group = p.get("group_name") or ""
+
+    def _add(shift):
+        out.append({"work_date": ds, "shift": shift, "group_name": group, "scope": scope, "period_key": pkey, "month": key})
+
     am, pm, night = eff.get("am") or "", eff.get("pm") or "", eff.get("night") or ""
     if p["category"] == "医生":
         if _is_total_resident(p):
             pass
         if am == C_FIRST or pm == C_FIRST:
-            out.append({"work_date": ds, "shift": C_FIRST, "group_name": group, "scope": "月度", "period_key": "", "month": month})
+            _add(C_FIRST)
         if am == C_CLINIC or pm == C_CLINIC:
             if C_FIRST not in [x["shift"] for x in out]:
-                out.append({"work_date": ds, "shift": "门诊日", "group_name": group, "scope": "月度", "period_key": "", "month": month})
+                _add("门诊日")
         if am == C_SURGERY or pm == C_SURGERY:
             if not any(x["shift"] in (C_FIRST, "门诊日") for x in out):
-                out.append({"work_date": ds, "shift": "手术日", "group_name": group, "scope": "月度", "period_key": "", "month": month})
+                _add("手术日")
         if am == C_TEACH or pm == C_TEACH:
             if not any(x["shift"] in (C_FIRST, "门诊日", "手术日") for x in out):
-                out.append({"work_date": ds, "shift": "教学", "group_name": group, "scope": "月度", "period_key": "", "month": month})
+                _add("教学")
+        if am == C_SURGERY_FOLLOW or pm == C_SURGERY_FOLLOW:
+            if not any(x["shift"] in (C_FIRST, "门诊日", "手术日", "教学") for x in out):
+                _add(C_SURGERY_FOLLOW)
         if night in (C_NIGHT, C_EMERG):
-            out.append({"work_date": ds, "shift": night, "group_name": group, "scope": "月度", "period_key": "", "month": month})
+            _add(night)
     elif p["category"] == "护士":
         vals = {am, pm}
         if C_MORNING in vals:
-            out.append({"work_date": ds, "shift": "A", "group_name": group, "scope": "月度", "period_key": "", "month": month})
+            _add("A")
         elif C_EVENING in vals:
-            out.append({"work_date": ds, "shift": "P", "group_name": group, "scope": "月度", "period_key": "", "month": month})
+            _add("P")
         elif C_BIG_NIGHT in vals:
-            out.append({"work_date": ds, "shift": "N", "group_name": group, "scope": "月度", "period_key": "", "month": month})
+            _add("N")
+        elif C_TREATMENT in vals:
+            _add(C_TREATMENT)
     else:
         vals = {am, pm}
         for code in (C_FOLLOW_S, C_FOLLOW_C, C_ASSIST_T):
             if code in vals:
-                out.append({"work_date": ds, "shift": code, "group_name": group, "scope": "月度", "period_key": "", "month": month})
+                _add(code)
                 break
     # 去重
     seen = set(); uniq = []
@@ -2356,8 +2432,6 @@ def confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator):
         gap = None
     if gap is None:
         return {"ok": False, "msg": "替班缺口不存在。"}
-    if (gap.get("scope") or "月度") == "双周":
-        return {"ok": False, "msg": "新智能排班替班仅支持月度排班缺口。"}
     orig = db.get_person(gap["person_id"])
     required_role = "护士长" if (orig is not None and orig["category"] == "护士") else "科主任"
     if operator != required_role:
@@ -2430,10 +2504,10 @@ def add_outing_record(person_id, outing_type, start_date, end_date, detail, oper
     conflicts = []
     d = sd
     while d <= ed:
-        ds = d.isoformat(); month = ds[:7]
+        ds = d.isoformat(); month = managed_key_for_date(ds)
         if _load_cells(month):
             for sh in assignments_for_leave(person_id, ds):
-                conflicts.append({"month": month, "gap_date": ds, "shift": sh["shift"], "group_name": sh["group_name"]})
+                conflicts.append({"month": sh.get("month") or month, "gap_date": ds, "shift": sh["shift"], "group_name": sh["group_name"]})
         d += timedelta(days=1)
     with db.db() as conn:
         cur = conn.execute(
@@ -2451,10 +2525,12 @@ def add_outing_record(person_id, outing_type, start_date, end_date, detail, oper
                               (person_id, month, ds, c["shift"])).fetchone()
             if ex is not None:
                 continue
+            _scope = "双周" if _is_period_key(month) else "月度"
+            _pkey = month if _is_period_key(month) else ""
             conn.execute(
                 "INSERT INTO substitution_gaps (leave_id, person_id, month, gap_date, shift, group_name, required_level, status, created_at, scope, period_key, outing_id) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (None, person_id, month, ds, c["shift"], c["group_name"], _required_level(p, c["shift"]), "待替班", now, "月度", "", outing_id))
+                (None, person_id, month, ds, c["shift"], c["group_name"], _required_level(p, c["shift"]), "待替班", now, _scope, _pkey, outing_id))
         gaps_n += 1
     if conflicts:
         db.add_log(operator, "排班", "外出冲突检测", target="%s · %s" % (p["name"], "、".join(sorted(set(c["gap_date"] for c in conflicts))[:12])),
@@ -2579,13 +2655,27 @@ def on_person_dispatched(person_id, operator="", title=""):
 # 网格数据 / 导出 / 定位辅助
 # ---------------------------------------------------------------------------
 def is_managed_month(month):
-    """该月是否由 v0.49 新智能排班管理（ss_rows 有记录）。"""
+    """该周期/月是否由智能排班管理（ss_rows 有记录）。"""
     try:
         with db.db() as conn:
             n = conn.execute("SELECT COUNT(*) FROM ss_rows WHERE month=?", (month,)).fetchone()[0]
         return int(n or 0) > 0
     except Exception:
         return False
+
+
+def managed_key_for_date(ds):
+    """给定日期返回其所属智能排班存储 key：优先双周周期，其次旧自然月；都没有则返回双周周期 key。"""
+    try:
+        pk = biweek.period_key_for(db.parse_date(ds))
+    except Exception:
+        pk = str(ds)[:7]
+    if is_managed_month(pk):
+        return pk
+    ym = str(ds)[:7]
+    if is_managed_month(ym):
+        return ym
+    return pk
 
 
 def get_grid(month):

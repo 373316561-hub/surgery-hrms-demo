@@ -383,50 +383,51 @@ table.simple tr.row-danger td {background: rgba(255,107,139,.12); color:#ffb3c4;
 .st-key-dash_card_wrap_surgery:focus-within .metric-card {transform:translateY(-2px); border-color:rgba(255,154,69,.65) !important; box-shadow:0 6px 22px rgba(255,138,60,.18) !important;}
 
 /* ---------- v0.49 智能排班全彩色网格（HTML/CSS，不使用 st.dataframe） ---------- */
-.ss-grid-wrap {overflow-x:auto; border-radius:10px; border:1px solid var(--line); background:#120d1c; padding:6px;}
-table.ss-grid {border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:11px;}
-table.ss-grid th {position:sticky; top:0; z-index:2; background:#1b1428; color:#e9dfee; font-weight:600; padding:4px 2px; border:1px solid #2a203a; min-width:52px; text-align:center; font-size:11px;}
-table.ss-grid th.ss-namecol {position:sticky; left:0; z-index:3; min-width:102px; max-width:112px; text-align:left; padding:4px 6px; background:#171122;}
-table.ss-grid td.ss-namecol {position:sticky; left:0; z-index:2; background:#171122; color:#f1eaf6; font-weight:700; padding:4px 6px; border:1px solid #2a203a; min-width:102px; max-width:112px; font-size:11.5px; white-space:nowrap;}
-table.ss-grid td {border:1px solid #241c33; padding:0; height:54px; width:52px; min-width:52px; max-width:52px; text-align:center; vertical-align:middle; position:relative; overflow:visible;}
-.ss-cellbox {position:relative; width:100%; height:54px; display:flex; flex-direction:column; overflow:hidden; border-radius:2px;}
-.ss-band {flex:1 1 0; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; line-height:1.05; white-space:nowrap; overflow:hidden;}
-.ss-band.ss-half {min-height:27px;}
-.ss-band.ss-nightband {flex:0 0 20px; min-height:20px; font-size:10.5px;}
-.ss-c-default {background:#f3e9d2; color:#4a3b22;}
-.ss-c-rest {background:repeating-linear-gradient(45deg,#e8e8ec,#e8e8ec 5px,#d8d8de 5px,#d8d8de 10px); color:#666672;}
-.ss-c-clinic {background:#cbbcf2; color:#2c1f55;}
-.ss-c-first {background:#bcd9f7; color:#143a63;}
-.ss-c-night {background:#1e3a6b; color:#ffffff;}
-.ss-c-emerg {background:#ffb066; color:#4a2500;}
-.ss-c-teach {background:#bfe3dc; color:#123f38;}
-.ss-c-morning {background:#c9edc9; color:#1e4a1e;}
-.ss-c-evening {background:#8fd19a; color:#103a18;}
-.ss-c-bignight {background:#2f7a45; color:#ffffff;}
-.ss-c-treatment {background:#d4f0e6; color:#0f4a3c;}
-.ss-c-follows, .ss-c-followc, .ss-c-assistt {background:#ead7c3; color:#4a3320;}
-.ss-c-leave {background:#fff1b8; color:#5a4700;}
-.ss-c-outing {background:#cdeff2; color:#0f4a4f;}
-.ss-c-support {background:#f7e2a3; color:#5b4300;}
-.ss-c-second {background:#f6c9da; color:#5a1f37; font-weight:700; font-size:11px;}
-.ss-c-secondname {background:#f6c9da; color:#5a1f37; font-weight:700; font-size:11.5px; height:44px; display:flex; align-items:center; justify-content:center;}
-.ss-c-backup {background:#cfdcd0; color:#20352a; font-weight:700; font-size:11px;}
-.ss-c-backupname {background:#cfdcd0; color:#20352a; font-weight:700; font-size:11px; height:44px; display:flex; align-items:center; justify-content:center; padding:0 2px; text-align:center;}
-.ss-nurse-backup-row td {background:#cfdcd0 !important;}
-.ssc-total-seg {box-shadow: inset 0 0 0 2px #1f3a6b;}
-.ss-cellbox.ssc-sel::before {content:""; position:absolute; inset:0; border:3px solid #ffd166; z-index:5; pointer-events:none; border-radius:2px;}
-.ss-cellbox.ssc-viol::after {content:""; position:absolute; inset:0; border:3px solid #ff2d55; z-index:6; pointer-events:none; border-radius:2px;}
+.ss-grid-wrap {overflow-x:auto; border:1px solid var(--line); border-radius:12px; background:#0f0b18; padding:4px; box-shadow:0 2px 12px rgba(0,0,0,.30);}
+table.ss-grid {border-collapse:separate; border-spacing:0; width:max-content; min-width:100%; font-size:12px; color:var(--text); background:#0f0b18;}
+table.ss-grid th {position:sticky; top:0; z-index:2; background:#1b1429; color:var(--text-2); font-weight:600; padding:4px 3px; border:1px solid rgba(210,180,255,.08); min-width:50px; text-align:center; font-size:11px;}
+table.ss-grid th.ss-namecol {position:sticky; left:0; z-index:3; min-width:112px; max-width:124px; text-align:left; padding:4px 7px; background:#1b1429; color:var(--text); border:1px solid rgba(210,180,255,.08);}
+table.ss-grid td.ss-namecol {position:sticky; left:0; z-index:2; background:#1b1429; color:var(--text); font-weight:700; padding:4px 7px; border:1px solid rgba(210,180,255,.08); min-width:112px; max-width:124px; font-size:11.5px; white-space:nowrap;}
+table.ss-grid td {border:1px solid rgba(210,180,255,.08); padding:2px; height:48px; width:50px; min-width:50px; max-width:50px; text-align:center; vertical-align:middle; position:relative; overflow:visible; background:#0f0b18;}
+table.ss-grid tr:hover td {filter:brightness(1.12);}
+.ss-cellbox {position:relative; width:100%; height:44px; display:flex; flex-direction:column; overflow:hidden; border-radius:4px;}
+.ss-band {flex:1 1 0; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:11px; line-height:1.05; white-space:nowrap; overflow:hidden; border-radius:3px;}
+.ss-band.ss-half {min-height:21px;}
+.ss-band.ss-nightband {flex:0 0 18px; min-height:18px; font-size:10px;}
+.ss-c-default {background:#0f0b18; color:var(--text);}
+.ss-c-rest {background:#0b0813; color:var(--muted);}
+.ss-c-clinic {background:#2e2547; color:#d9c6ff;}
+.ss-c-first {background:#1d3a34; color:#8fe3c8; box-shadow:inset 0 0 0 1px rgba(143,227,200,.25);}
+.ss-c-night {background:linear-gradient(135deg,#ffc46b,#ff8a3d); color:#231006;}
+.ss-c-emerg {background:#8f2f55; color:#ffd0de;}
+.ss-c-teach {background:#1f3340; color:#8fdcff; box-shadow:inset 0 0 0 1px rgba(143,220,255,.28);}
+.ss-c-morning {background:#2a2140; color:#d6c6ff;}
+.ss-c-evening {background:#3a2a18; color:#ffc078;}
+.ss-c-bignight {background:linear-gradient(135deg,#ffc46b,#ff8a3d); color:#231006;}
+.ss-c-treatment {background:#1f3a34; color:#a9efdc; box-shadow:inset 0 0 0 1px rgba(143,227,200,.25);}
+.ss-c-follows, .ss-c-followc, .ss-c-assistt {background:#3a2716; color:#ffc98a;}
+.ss-c-leave {background:#3a3320; color:#ffe08a;}
+.ss-c-outing {background:#1f3340; color:#8fdcff;}
+.ss-c-support {background:#3a2f16; color:#ffd98a;}
+.ss-c-second {background:#3a2a18; color:#ffc078; font-weight:700; font-size:11px;}
+.ss-c-secondname {background:#3a2a18; color:#ffc078; font-weight:700; font-size:11.5px; height:40px; display:flex; align-items:center; justify-content:center; border-radius:3px;}
+.ss-c-backup {background:#26332d; color:#d7f0e3; font-weight:700; font-size:11px;}
+.ss-c-backupname {background:#26332d; color:#d7f0e3; font-weight:700; font-size:11px; height:40px; display:flex; align-items:center; justify-content:center; padding:0 2px; text-align:center; border-radius:3px;}
+.ss-nurse-backup-row td {background:#1c2822 !important;}
+.ss-pink-row td {background:#241a12 !important;}
+.ssc-total-seg {box-shadow: inset 0 0 0 2px #8fe3c8;}
+.ss-cellbox.ssc-sel::before {content:""; position:absolute; inset:0; border:3px solid #ffd166; z-index:5; pointer-events:none; border-radius:3px;}
+.ss-cellbox.ssc-viol::after {content:""; position:absolute; inset:0; border:3px solid #ff6b8b; z-index:6; pointer-events:none; border-radius:3px;}
 .ss-cellbox.ssc-forced::after {border:3px dashed #ffb347;}
-.ssc-viol {outline:3px solid #ff2d55 !important; outline-offset:-3px; box-shadow: inset 0 0 0 3px rgba(255,45,85,.85) !important; z-index:2;}
-.ssc-forced {outline:3px dashed #ffb347 !important; outline-offset:-3px; box-shadow: inset 0 0 0 3px rgba(255,179,71,.75) !important; z-index:2;}
+.ssc-viol {outline:2px solid #ff6b8b !important; outline-offset:-3px; box-shadow: inset 0 0 0 2px rgba(255,107,139,.85), 0 0 10px rgba(255,107,139,.35) !important; z-index:2;}
+.ssc-forced {outline:2px dashed #ffb347 !important; outline-offset:-3px; box-shadow: inset 0 0 0 2px rgba(255,179,71,.75) !important; z-index:2;}
 .ssc-sel {outline:3px solid #ffd166; outline-offset:-3px; z-index:4;}
 .ss-cell-hover {position:absolute; inset:0; display:flex; flex-direction:column; cursor:default;}
-.ss-cell-hover:hover::after {content:attr(data-tip); position:absolute; left:0; top:54px; min-width:180px; max-width:280px; background:#0f0b18; color:#f4effa; border:1px solid #5a4a78; border-radius:8px; padding:7px 9px; font-size:11.5px; line-height:1.5; white-space:pre-line; text-align:left; z-index:99; box-shadow:0 8px 24px rgba(0,0,0,.55); pointer-events:none;}
+.ss-cell-hover:hover::after {content:attr(data-tip); position:absolute; left:0; top:46px; min-width:190px; max-width:300px; background:#0f0b18; color:#f4effa; border:1px solid #5a4a78; border-radius:8px; padding:7px 9px; font-size:11.5px; line-height:1.5; white-space:pre-line; text-align:left; z-index:99; box-shadow:0 8px 24px rgba(0,0,0,.55); pointer-events:none;}
 .ss-legend-title {font-size:13px; color:var(--text-2); margin:6px 0 4px 0;}
 table.ss-support-strip {border-collapse:collapse; width:max-content; min-width:100%; font-size:11px; margin-bottom:8px;}
-table.ss-support-strip td {background:#f7e2a3; color:#5b4300; font-weight:700; border:1px solid #caa94e; padding:4px 2px; text-align:center; min-width:52px; height:30px;}
-table.ss-support-strip td.ss-namecol {min-width:102px; max-width:112px; text-align:left; padding:4px 6px;}
-.ss-pink-row td {background:#f6c9da !important;}
+table.ss-support-strip td {background:#3a2f16; color:#ffd98a; font-weight:700; border:1px solid rgba(255,217,138,.25); padding:4px 2px; text-align:center; min-width:50px; height:30px;}
+table.ss-support-strip td.ss-namecol {min-width:112px; max-width:124px; text-align:left; padding:4px 7px; background:#2b2312;}
 .ss-unavail-grey {background:#2b2635; color:#a8a2b4; border-left:3px solid #777; border-radius:8px; padding:8px 12px; font-size:13px; line-height:1.8; margin:6px 0 8px 0;}
 .ss-step-head {display:flex; align-items:center; gap:8px; margin:6px 0 4px 0;}
 .ss-step-dot {display:inline-flex; width:26px; height:26px; border-radius:50%; align-items:center; justify-content:center; background:var(--grad-primary); color:#241006; font-weight:800; font-size:13px;}
@@ -932,7 +933,7 @@ def page_dashboard():
     _aud = d.get("audited") or {}
     _b = d.get("audit_bounds") or {}
     if not _b.get("has"):
-        html('<div class="info-box">暂无已审核发布的排班。请先在「智能排班」完成月度排班发布或双周排班双签发布。</div>')
+        html('<div class="info-box">暂无已审核发布的排班。请先在「智能排班」生成双周排班并发布。</div>')
     else:
         _min_d = db.parse_date(_b["min_date"]); _max_d = db.parse_date(_b["max_date"])
         _c1, _c2, _c3 = st.columns([1.05, 1.05, 2.4])
@@ -941,7 +942,7 @@ def page_dashboard():
         _sel_end = _c2.date_input("结束日期（已审核排班）",
                                   min_value=_min_d, max_value=_max_d, key="dash_audit_end", format="YYYY-MM-DD")
         _latest = _b.get("latest") or {}
-        _c3.markdown('<div class="small-note" style="margin-top:26px;">最新审核排班：<b>%s</b>（发布人 %s · %s）<br/>可选范围：%s ~ %s；仅纳入已发布月度排班与已双签发布双周排班，草稿/待审核不显示。</div>' % (
+        _c3.markdown('<div class="small-note" style="margin-top:26px;">最新审核排班：<b>%s</b>（发布人 %s · %s）<br/>可选范围：%s ~ %s；仅纳入已发布排班（双周/月度），草稿/待审核不显示。</div>' % (
             esc(_latest.get("label") or "—"), esc(_latest.get("published_by") or "—"), esc(_latest.get("published_at") or "—"),
             esc(_b.get("min_date") or ""), esc(_b.get("max_date") or "")), unsafe_allow_html=True)
         if _sel_start > _sel_end:
@@ -1346,26 +1347,26 @@ def page_preplan():
     active = [c for c in conds_all if c["status"] == "有效"]
     revoked = [c for c in conds_all if c["status"] != "有效"]
 
-    # 预检周期选项（双周周期，标签与智能排班一致）
-    overview = biweek.list_period_overview()
+    # 预检周期选项（与新智能排班双周周期一致）
+    _pkeys = set(ssm.list_period_options(2))
+    try:
+        for _m in sch.list_months():
+            if biweek.is_valid_period_key(_m.get("month") or ""):
+                _pkeys.add(_m["month"])
+    except Exception:
+        pass
     labels = []
     label_to_key = {}
-    for ov in overview:
-        lb = "%s ~ %s（%s）" % (ov["start_date"], ov["end_date"], _bw_status_label(ov.get("meta")))
+    for _pk in sorted(_pkeys):
+        _st = ssm.get_schedule_status(_pk)
+        _sl = "已发布" if _st == "published" else ("已有草稿" if _st == "draft" else "待生成")
+        lb = "%s ~ %s（%s）" % (_pk, (db.parse_date(_pk) + timedelta(days=13)).isoformat(), _sl)
         labels.append(lb)
-        label_to_key[lb] = ov["period_key"]
-    nxt_key = (biweek.period_start_for(date.today()) + timedelta(days=14)).isoformat()
-    cur_key = biweek.period_key_for(date.today())
+        label_to_key[lb] = _pk
+    _dk = ssm.default_period()
     if ss.get("pp_period_sel") not in labels:
-        dk = None
-        if any(o["period_key"] == nxt_key for o in overview):
-            dk = nxt_key
-        elif any(o["period_key"] == cur_key for o in overview):
-            dk = cur_key
-        elif overview:
-            dk = overview[0]["period_key"]
         for lb, k in label_to_key.items():
-            if k == dk:
+            if k == _dk:
                 ss["pp_period_sel"] = lb
                 break
     pc1, pc2 = st.columns([1.6, 1.4])
@@ -1706,14 +1707,15 @@ def page_preplan():
                 esc(rk.get("type") or "风险"), esc(rk.get("date") or ""), esc(rk.get("message") or "")))
     else:
         html('<div class="ok-box">未发现结构性人力冲突，智能体可自动规避并生成合规草稿。</div>')
-    meta = biweek.get_period(period_key) if period_key else None
-    if meta is not None:
-        if meta["status"] == "已发布":
+    _pst = ssm.get_schedule_status(period_key) if period_key else None
+    if period_key:
+        if _pst == "published":
             html('<div class="info-box">该周期已发布：如需变更请按替班流程处理。</div>')
         else:
-            html('<div class="info-box">该周期已有草稿：重新生成草稿后应用最新登记。</div>')
+            if _pst == "draft":
+                html('<div class="info-box">该周期已有草稿：在智能排班重新生成草稿后应用最新登记。</div>')
             if st.button("前往智能排班", key="btn_pp_goto_bw", type="primary"):
-                set_widget_state("bw_period_sel", sel_pp_label)
+                set_widget_state("ss_month_sel", period_key)
                 goto("智能排班")
 
     st.divider()
@@ -1949,7 +1951,7 @@ def _ss_render_grid(data, highlight="", selected=None):
             nm = (sl or {}).get("name") or "—"
             tip = "备呼二线（副主任医师及以上·连续一周·24小时值班/听班）：%s %s" % (nm, (sl or {}).get("title") or "")
             sl_cells += '<td class="ss-c-second"><div class="ss-c-secondname" title="%s" style="%s">%s</div></td>' % (esc(tip), _row_cell_style("second"), esc(nm))
-        return '<tr class="ss-pink-row"><td class="ss-namecol" style="background:#5a1f37;color:#ffe6ef;">备呼二线</td>%s</tr>' % sl_cells
+        return '<tr class="ss-pink-row"><td class="ss-namecol" style="background:#3a2a18;color:#ffc078;">备呼二线</td>%s</tr>' % sl_cells
 
     def _nb_row_html():
         nb_cells = ""
@@ -1963,7 +1965,7 @@ def _ss_render_grid(data, highlight="", selected=None):
                 metas.append(("%s %s" % (x.get("name") or "", m)).strip())
             tip = "护理备班听班（每日 1 人，在家待命，突发呼叫返岗；不占个人行，不得与 APN 同日）：%s" % ("；".join(metas) if metas else "—")
             nb_cells += '<td class="ss-c-backup"><div class="ss-c-backupname" title="%s" style="%s">%s</div></td>' % (esc(tip), _row_cell_style("backup"), esc(nm))
-        return '<tr class="ss-nurse-backup-row"><td class="ss-namecol" style="background:#2f4036;color:#e6ffe9;">备班</td>%s</tr>' % nb_cells
+        return '<tr class="ss-nurse-backup-row"><td class="ss-namecol" style="background:#26332d;color:#d7f0e3;">备班</td>%s</tr>' % nb_cells
 
     doctor_done = False
     for p in persons:
@@ -2022,68 +2024,31 @@ def _ss_card_cb(ckey):
 def page_schedule():
     st.title("智能排班")
     show_flash()
-    # 月份选择
-    try:
-        _dm = ssm.default_month()
-    except Exception:
-        _dm = db.next_month()
-    _cur_m = db.current_month()
-    _months = []
-    for _m in [_cur_m, _dm, db.add_months(date(int(_dm[:4]), int(_dm[5:7]), 1), -1).strftime("%Y-%m"),
-               db.add_months(date(int(_dm[:4]), int(_dm[5:7]), 1), 1).strftime("%Y-%m")]:
-        if _m not in _months:
-            _months.append(_m)
-    _months = sorted(_months)
-    if ss.get("ss_month_sel") not in _months:
-        ss["ss_month_sel"] = _dm
-    mc1, mc2, mc3 = st.columns([1.2, 2.3, 1.0])
-    month = mc1.selectbox("排班月份（智能排班）", _months, key="ss_month_sel")
+    # 周期选择（双周 14 天，周一至周日）
+    _periods = ssm.list_period_options(2)
+    if ss.get("ss_month_sel") not in _periods:
+        ss["ss_month_sel"] = ssm.default_period()
+    mc1, mc2, mc3 = st.columns([1.7, 2.1, 1.0])
+    month = mc1.selectbox("排班周期（两周一排 · 14 天）", _periods, key="ss_month_sel",
+                          format_func=lambda k: "%s ~ %s" % (k, (db.parse_date(k) + timedelta(days=13)).isoformat()))
     data = ssm.get_grid(month)
     flow = data.get("flow") or ssm.get_flow_state(month)
     status = data.get("status")
     with mc2:
         html('<div style="margin-top:26px;">%s %s　%s</div>' % (
-            badge(month, "blue"), badge("已发布·正式" if status == "published" else ("草稿" if status == "draft" else "待生成"), "green" if status == "published" else "yellow"),
-            badge("v0.49 智能排班 · 5 步流程", "violet" if False else "blue")))
+            badge(ssm.period_label(month), "blue"),
+            badge("已发布·正式" if status == "published" else ("草稿" if status == "draft" else "待生成"), "green" if status == "published" else "yellow"),
+            badge("智能排班 · 双周 14 天 · 5 步流程", "blue")))
     with mc3:
         st.write("")
         if data["cells"]:
-            export_button(pd.DataFrame(ssm.export_rows(month)), "智能排班表_%s.csv" % month, "btn_ss_export_top")
+            export_button(pd.DataFrame(ssm.export_rows(month)), "智能排班表_双周_%s.csv" % month, "btn_ss_export_top")
     html(_ss_flow_chain(flow, status))
     _can_manage = is_approver() or can_schedule_any()
     _is_appr = is_approver()
 
-    # ---- 使用说明（默认展开，缩略字对照表） ----
-    with st.expander("使用说明（缩略字对照表 · 排班规则 · 默认展开）", expanded=True):
-        _help_html = (
-            '<div class="help-card"><div class="help-h">缩略字对照表（全彩色网格 · 格内文字≤2字，二线/备班行显示姓名）</div>'
-            '<table class="simple" style="font-size:12.8px;margin-bottom:8px;">'
-            '<tr><th>格内简称</th><th>含义与时段</th></tr>'
-            '<tr><td><b>门诊</b></td><td>门诊班（半天制；格内上半=上午、下半=下午，下半浅色=下午回病房；半天紫色块为门诊）</td></tr>'
-            '<tr><td><b>教学</b></td><td>教学活动（教学查房周三下午 16:00 陈志远主持全体住院医；小讲课周五晨会轮流主讲）</td></tr>'
-            '<tr><td><b>一线</b></td><td>病房白班（周一至周五总住院承担，周末其他人轮值；浅蓝底）</td></tr>'
-            '<tr><td><b>夜班</b></td><td>病房夜班（周日至周四总住院，深蓝底白字；深蓝边框=总住院连续在院段；周五/周六其他人轮值）</td></tr>'
-            '<tr><td><b>急诊</b></td><td>急诊夜班（医生全科轮转，橙底，不与本人当日一线/夜班重复）</td></tr>'
-            '<tr><td><b>二线</b></td><td>备呼二线听班（副主任医师及以上按周轮值，一次连续值一周、每周 1 人；二线班不分白班夜班，是24小时值班/听班，随叫随到；独立粉底行「备呼二线」，每格显示当日二线姓名；值二线当周门诊/手术照常，本人行正常显示门诊/手术）</td></tr>'
-            '<tr><td><b>治疗</b></td><td>治疗班（白班性质；上午集中完成输液、换药、拔管等治疗性操作，<b>不顶 APN 班</b>；每日 1–2 人，人数规则配置页可调；当日只排一种，不与早班/小夜/大夜同日重复；淡青绿底）</td></tr>'
-            '<tr><td><b>备班</b></td><td>护理备班听班（<b>仅护士，不叫二线班</b>；每日 1 人，人数规则配置页可调；在家待命，科室突发人力不足时呼叫返岗；独立灰绿行「备班」，每格显示当日备班姓名；备班不占个人行，备班人员当日不得同时排 APN 三班）</td></tr>'
-            '<tr><td><b>早班 / 小夜 / 大夜</b></td><td>护理 APN 三班倒（浅绿=早班 08:00–16:00；中绿=小夜 16:00–24:00；深绿=大夜 24:00–次日 08:00）；病房护士不排手术班（配台属手术室护理单元）</td></tr>'
-            '<tr><td><b>跟班</b></td><td>手术跟台（仅原医助组长转岗医师<b>马晓东</b>，医生线；<b>病房护士不排手术班</b>——配台属手术室护理单元；有手术日排「跟班」，非手术日默认在岗/周日休；<b>出门诊的医生当日不排手术跟台</b>，保留门诊；浅棕底；不再设「医助」岗位/行）</td></tr>'
-            '<tr><td><b>米底色</b></td><td>工作日无特殊班 = 组内管床 / 上手术（逻辑上不排，仅着色展示，格内无字）</td></tr>'
-            '<tr><td><b>休息</b></td><td>周休（浅灰底斜纹；总住院默认周六强制休息）</td></tr>'
-            '<tr><td><b>年假 / 育儿 / 病假 / 事假 / 婚假 / 产假 / 学习</b></td><td>已批休假（浅黄底两字，按假种；读取请休假模块已批准假期）</td></tr>'
-            '<tr><td><b>外出</b></td><td>公务外出（浅青底；读取公务外出登记）</td></tr>'
-            '<tr><td><b>支援</b></td><td>对口支援派驻（整行浅金底；支援中不进入排班网格，在网格上方金色条展示，看板/步骤一同步）</td></tr>'
-            '</table>'
-            '<div class="small-note">排班规则：固定班不参与轮转；总住院（赵子豪）固定段：周一至周五「一线」+ 周日至周四「夜班」（连续在院 5 天，周六强制休息，深色边框高亮）；'
-            '周五「夜班」、周六「一线」「夜班」由其他医生轮值；二线独立行由副主任医师及以上按周连续值班（一次连续一周、24小时）；护士班种为 APN 三班 + 治疗班 + 备班：备班独立行每日 1 人（可调）在家待命、突发呼叫返岗，不占个人行且不得与 APN 同日；治疗班白班性质每日 1–2 人（可调）、不顶 APN 班、不与 APN 同日；病房护士不排手术班（配台属手术室护理单元）；手术跟台仅医师马晓东（医生线，出门诊日不上手术跟台）；孙晓萌不单独值夜班/急诊一线，须有二线听班；'
-            '大小夜班后强制休 24 小时、连续大夜上限 2 个、周工时上限 50 小时（可在规则配置调整）；大夜轮转公平性统计在看板展示（每人本周大夜数，超 2 个标红）；徐丽丽（N0）大夜须同组 N2+ 带教，修正前不可发布；人工调整实时校验，违反规则黄字警告，可选择「强制排班」填写理由后生效并留痕；第 3 步会故意生成 3 处预设违规：'
-            '① 杨柳连续大夜 3 个 ② 徐丽丽单独大夜无带教 ③ 郑凯文手术日与固定门诊冲突；教学查房周三下午与医疗一组手术日互斥自动提示。</div></div>'
-        )
-        html(_help_html)
-
     # ---- 排班设置 / 规则配置 ----
-    with st.expander("排班设置（固定班：门诊半天 / 手术日按组 / 教学活动）", expanded=False):
+    with st.expander("固定班设置（门诊 / 手术日 / 教学）", expanded=False):
         if not _is_appr:
             html('<div class="info-box">排班设置由审核人（科主任 / 护士长）维护；当前为只读展示。</div>')
         _tabs = st.tabs(["固定门诊（半天）", "手术日（医疗组）", "教学活动"])
@@ -2171,7 +2136,7 @@ def page_schedule():
                     set_flash("success" if _r.get("ok") else "error", "已新增教学活动模板并留痕。" if _r.get("ok") else (_r.get("msg") or "失败"))
                     st.rerun()
 
-    with st.expander("规则配置（可视化可调 · 保存后回到第 3 步重新生成草稿生效）", expanded=False):
+    with st.expander("规则配置（保存后重新生成生效）", expanded=False):
         _cfg = ssm.get_config()
         with st.form("ss_rule_form"):
             q1, q2, q3 = st.columns(3)
@@ -2198,7 +2163,6 @@ def page_schedule():
             q16, q17, q18 = st.columns(3)
             f_treat = q16.number_input("每日治疗班人数（1–2 人，白班性质治疗操作）", min_value=1, max_value=2, value=int(_cfg.get("nurse_treatment_daily_count", 1)), step=1, key="ss_rule_treat")
             f_nb = q17.number_input("每日备班人数（默认 1 人，在家待命呼叫返岗）", min_value=1, max_value=3, value=int(_cfg.get("nurse_backup_daily_count", 1)), step=1, key="ss_rule_nb")
-            st.caption("规则保存后：第 3 步重新点击「生成轮班草稿」即按新规则生效；第 4 步实时校验同步使用新规则；考勤阈值修改后自动重算当月考勤判定。")
             _saved = st.form_submit_button("保存规则配置")
             if _saved:
                 _res = ssm.update_config({
@@ -2282,10 +2246,10 @@ def page_schedule():
 
     # ---- 第 2 步：固定班套入 ----
     st.divider()
-    st.markdown("### 第 2 步 固定班套入（门诊半天 / 手术日 / 教学）")
+    st.markdown("### 第 2 步 固定班套入")
     _fs = data.get("fixed_summary") or {}
     _cl0 = ssm.list_clinics(); _sg0 = ssm.list_surgeries(); _tg0 = ssm.list_teaching_activities()
-    html('<div class="small-note">固定班（一次设定长期生效，不参与轮转）：门诊半天 %d 条 · 医疗组手术日 %d 条 · 教学活动 %d 条。人工可改：见上方「排班设置」；改完重新套入。</div>' % (
+    html('<div class="small-note">固定班：门诊 %d · 手术日 %d · 教学 %d（可在上方「固定班设置」维护）</div>' % (
         len(_cl0), len(_sg0), len(_tg0)))
     _fprep = ssm._prepare_fixed(month) if _cl0 or _sg0 or _tg0 else {"fixed_summary": {"clinics": [], "surgeries": [], "teachings": []}, "notices": []}
     _fsum = _fprep["fixed_summary"]
@@ -2296,11 +2260,11 @@ def page_schedule():
         html('<div class="ss-setting-box"><b>固定门诊（半天）</b><div class="small-note">%s</div><b>手术日（按医疗组）</b><div class="small-note">%s</div></div>' % (esc(_c_txt), esc(_s_txt)))
     with _f2:
         _t_txt = "；".join("%s %s%s%s" % (t.get("name") or "", t["weekday_label"], ("·" + t.get("time_label") or "") if t.get("time_label") else "", " " + t.get("half_day") or "") for t in _fsum.get("teachings") or []) or "无"
-        html('<div class="ss-setting-box"><b>教学活动</b><div class="small-note">%s</div><div class="small-note">教学查房：周三下午 16:00 陈志远主持，全体住院医参加；小讲课：周五晨会轮流主讲；与手术日互斥校验（周三下午有手术的组自动提示冲突）。</div></div>' % esc(_t_txt))
+        html('<div class="ss-setting-box"><b>教学活动</b><div class="small-note">%s</div></div>' % esc(_t_txt))
     if not int(flow.get("availability_confirmed") or 0):
         html('<div class="info-box">请先完成第 1 步：可用性确认，再套入固定班。</div>')
     elif status == "published":
-        html('<div class="info-box">该月排班已发布：固定班已套入，不可重新套入（如需改班请用第 4 步人工调整/调班申请并留痕）。</div>')
+        html('<div class="info-box">本周期排班已发布：固定班已套入，不可重新套入（如需改班请用第 4 步人工调整/调班申请并留痕）。</div>')
     elif _can_manage:
         if st.button("套入固定班模板（门诊 / 手术日 / 教学 / 总住院固定段）", type="primary", key="btn_ss_fixed_apply"):
             _rf = ssm.apply_fixed_layer(month, op())
@@ -2319,11 +2283,11 @@ def page_schedule():
 
     # ---- 第 3 步：轮班生成 ----
     st.divider()
-    st.markdown("### 第 3 步 轮班生成（总住院固定段 → 一线/夜班轮值 → 急诊轮转 → 二线按周·副主任医师及以上 → 护士 APN/治疗班/备班 → 手术跟台·医师）")
+    st.markdown("### 第 3 步 轮班生成")
     if not int(flow.get("fixed_applied") or 0):
         html('<div class="info-box">请先完成第 2 步：固定班套入。</div>')
     elif status == "published":
-        html('<div class="info-box">该月排班已发布，不可重新生成草稿。</div>')
+        html('<div class="info-box">本周期排班已发布，不可重新生成草稿。</div>')
     elif _can_manage:
         if st.button("生成轮班草稿（含 3 处预设违规演示）", type="primary", key="btn_ss_rotate_generate"):
             _rg = ssm.generate_rotation(month, op())
@@ -2362,7 +2326,7 @@ def page_schedule():
 
     # ---- 第 4 步：人工调整 ----
     st.divider()
-    st.markdown("### 第 4 步 人工调整（选择格子改班，支持半天粒度；实时校验，违规可强制并留痕）")
+    st.markdown("### 第 4 步 人工调整")
     if not data["cells"]:
         html('<div class="info-box">生成轮班草稿后可在此人工调整排班。</div>')
     else:
@@ -2439,7 +2403,7 @@ def page_schedule():
         _mod_logs = [l for l in _all_logs if (l.get("action") or "") in ("排班人工调整", "排班人工调整（强制）", "调班申请（双人互换）", "调班申请（双人互换·强制）")
                      and month in (l.get("target") or "")]
         if not _mod_logs:
-            st.caption("本月暂无人工调整 / 调班留痕。")
+            st.caption("本周期暂无人工调整 / 调班留痕。")
         else:
             for _l in _mod_logs[:12]:
                 html('<div class="card" style="padding:7px 11px;margin-bottom:5px;"><b>%s</b> %s　%s　%s → <b>%s</b>　<span class="small-note">%s</span>%s<div class="small-note">%s</div></div>' % (
@@ -2450,7 +2414,7 @@ def page_schedule():
 
     # ---- 第 5 步：发布与确认 ----
     st.divider()
-    st.markdown("### 第 5 步 发布：正式排班与全员确认追踪")
+    st.markdown("### 第 5 步 发布与确认")
     if not int(flow.get("duty_generated") or 0):
         html('<div class="info-box">请先完成第 3 步生成轮班草稿。</div>')
     elif status != "published":
@@ -2497,7 +2461,7 @@ def page_schedule():
 
         # ---- 发布后联动（请假/替班、临时公务外出、调班申请、支援） ----
         st.markdown("#### 发布后闭环：请假/替班 · 临时公务外出 · 调班申请（双人互换） · 支援派出")
-        _pgaps = [g for g in leave.list_gaps(status="待替班", month=month) if (g.get("scope") or "月度") == "月度"]
+        _pgaps = [g for g in leave.list_gaps(status="待替班", month=month) if (g.get("scope") or "月度") in ("月度", "双周")]
         if _pgaps:
             _grows = "".join('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
                 esc(g.get("person_name") or ""), esc(rules.fmt_md(g.get("gap_date") or "")), esc(g.get("shift") or ""),
@@ -2505,7 +2469,7 @@ def page_schedule():
             html('<div class="warn-box"><b>发布后请假/外出冲突已生成待替班缺口（%d 个）：</b>由对应负责人确认替班后自动更新排班并重新校验规则（在当前页第4步/请休假页办理）。</div>' % len(_pgaps))
             html('<table class="simple"><tr><th>请假/外出人员</th><th>日期</th><th>班次</th><th>组别</th><th>状态</th></tr>%s</table>' % _grows)
         else:
-            html('<div class="small-note">当前月份无待替班缺口；发布后请假/临时公务外出审批通过会自动检测冲突并生成缺口。</div>')
+            html('<div class="small-note">当前周期无待替班缺口；发布后请假/临时公务外出审批通过会自动检测冲突并生成缺口。</div>')
         if st.button("前往「请休假」办理请假审核 / 替班确认 →", key="btn_ss_goto_leave"):
             goto("请休假")
 
@@ -2581,7 +2545,7 @@ def page_schedule():
 
     # ---- 全彩色排班网格（HTML/CSS，图例在上方可点击高亮） ----
     st.divider()
-    st.markdown("### 排班表（全彩色 HTML/CSS 网格 · 两字简称 · 无空白格）")
+    st.markdown("### 排班表（双周 14 天 · 两字简称）")
     if not data["cells"]:
         html('<div class="info-box">完成第 1~3 步后生成全彩色排班网格。</div>')
     else:
@@ -2598,7 +2562,6 @@ def page_schedule():
             _g = ssm.get_grid(month)
         _sel = ss.get("ss_selected")
         html(_ss_render_grid(_g, highlight=_hl, selected=_sel))
-        html('<div class="small-note">hover 任意格子显示详情浮窗（姓名、班种、时段、规则校验状态）；红框=未处理违规，橙色虚线框=已强制；黄框=当前定位格子；总住院连续在院段深蓝边框高亮。</div>')
 
 
 def _render_old_monthly_ui():
@@ -4286,7 +4249,7 @@ def page_leave():
         })
     st.dataframe(pd.DataFrame(qrows), use_container_width=True, hide_index=True)
     export_button(pd.DataFrame(qrows), "请休假额度台账_%s.csv" % db.current_month(), "btn_leave_quota_export")
-    st.caption("婚假/育儿假额度参数可在「智能排班 · 月度排班 · 规则配置」调整；额度人工修正由审核人办理并留痕。")
+    st.caption("婚假/育儿假额度参数可在「智能排班 · 规则配置」调整；额度人工修正由审核人办理并留痕。")
     if is_approver():
         with st.expander("额度人工调整（必填理由，全程留痕）", expanded=False):
             in_pool = [p for p in persons if p["status"] == "在岗"]
@@ -4341,7 +4304,7 @@ def page_leave():
         required_role = "护士长" if lv_p["category"] == "护士" else "科主任"
         adv_b = badge("提前期 %d 天·满足 ≥7 天" % notice_days, "green") if notice_days >= 7 else badge("不足提前期 %d 天·需特批" % notice_days, "yellow")
         if not has_bw and not has_month:
-            html('<div class="err-box">暂无排班（双周周期或月度排班），无法计算涉及班次，暂不能提交。请先在「智能排班」生成双周/月度草稿，或改选已有排班的日期。</div>')
+            html('<div class="err-box">暂无排班，无法计算涉及班次，暂不能提交。请先在「智能排班」生成双周排班草稿，或改选已有排班的日期。</div>')
         else:
             inv = leave.compute_involved_shifts(lv_p["id"], lv_start, lv_end)
             q = leave.get_quota(lv_p["id"], lv_type)
@@ -4560,7 +4523,7 @@ def page_attendance():
     show_flash()
     cm = db.current_month()
     cfg = rules.get_config()
-    html('<div class="card card-info"><b>考勤口径</b>：上班迟到阈值 <b>%s</b> 分钟、下班早退阈值 <b>%s</b> 分钟（可在「智能排班 · 月度排班 · 规则配置」调整）。</div>' % (
+    html('<div class="card card-info"><b>考勤口径</b>：上班迟到阈值 <b>%s</b> 分钟、下班早退阈值 <b>%s</b> 分钟（可在「智能排班 · 规则配置」调整）。</div>' % (
         esc(str(cfg.get("att_late_threshold", 15))), esc(str(cfg.get("att_early_threshold", 15)))))
 
     # ---------------- 一、模拟打卡 ----------------
@@ -4797,12 +4760,16 @@ def page_performance():
     st.title("绩效分配")
     show_flash()
     months = sch.list_months()
-    month_labels = ["%s（%s排班）" % (m["month"], "已发布" if m["status"] == "published" else "草稿") for m in months]
+    def _perf_label(k):
+        if biweek.is_valid_period_key(k):
+            return "%s~%s（双周排班）" % (k, (db.parse_date(k) + timedelta(days=13)).isoformat())
+        return "%s（月度排班）" % k
+    month_labels = ["%s（%s）" % (_perf_label(m["month"]), "已发布" if m["status"] == "published" else "草稿") for m in months]
     cm = db.current_month()
     if ss.get("perf_month") not in month_labels:
         label_by_month = {}
         for m in months:
-            label_by_month[m["month"]] = "%s（%s排班）" % (m["month"], "已发布" if m["status"] == "published" else "草稿")
+            label_by_month[m["month"]] = "%s（%s）" % (_perf_label(m["month"]), "已发布" if m["status"] == "published" else "草稿")
         default_label = None
         # 1) 当前月已生成绩效汇总 → 默认当前月
         if cm in label_by_month and performance.get_performance(cm)["status"] is not None:
@@ -6608,164 +6575,34 @@ def _on_help_dismiss():
 
 @st.dialog("使用说明", width="large", on_dismiss=_on_help_dismiss)
 def show_help_dialog():
-    html('<div class="help-lead">本说明汇总双周排班规则、操作流程、账号权限与 AI 智能体口径；随时可点右上角「ⓘ 使用说明」再次查看。</div>')
-    html('<div class="help-card"><div class="help-h">一、双周排班规则（14 天/期，周一至周日）</div><ul class="help-list">'
-         '<li><b>门诊整期锁定</b>：门诊日随双周草稿整期排好（提前 2 周），不参与逐周确认。</li>'
-         '<li><b>手术 / 跟台分周确认</b>：草稿中为「待确认」——第 1 周手术可在第 1 周开始前 7 天起确认，第 2 周手术在第 2 周开始前 7 天（即周期开始日）起确认，由科主任确认。</li>'
-         '<li><b>提前期 ≥7 天</b>：休假、外出开会、支教、学习等须提前 ≥7 天登记/申请；不足 7 天标橙「不足提前期」，审核通过须填写特批说明。</li>'
-         '<li><b>双方双签</b>：草稿提交后须科主任（确认医生排班）与护士长（确认护理排班）双方双签确认，才生成正式排班表；任一方可填写意见驳回。</li>'
-         '<li><b>冲突替班</b>：已排任务冲突自动生成替班缺口，由对应负责人人工选择替班人、预演校验并确认。</li>'
+    html('<div class="help-lead">要点速览：智能排班「两周一排」（14 天/周期），样式与科室看板统一；排班、请假替班、考勤、绩效、看板全链条联动。</div>')
+    html('<div class="help-card"><div class="help-h">一、排班周期与流程</div><ul class="help-list">'
+         '<li><b>两周一排</b>：每个排班周期为 <b>14 天（周一至周日，两整周）</b>，智能排班按周期选择、生成、调整和发布，不是一个月一排。</li>'
+         '<li><b>5 步流程</b>：① 可用性确认（读取已批准休假、公务外出、支援中；如李婷年假 2/10–12、陈静育儿假 2/1–10 自动不可排）→ ② 固定班套入（半天门诊、按医疗组手术日、教学活动）→ ③ 轮班生成（内置规则引擎）→ ④ 人工调整（实时校验，违规需填理由强制并留痕）→ ⑤ 发布与确认（推送全员确认、一键提醒）。</li>'
+         '<li><b>发布后闭环</b>：请假批准 / 临时公务外出自动检测已排班次并生成待替班缺口 → 推荐或指定替班人 → 预演校验确认后自动更新排班；支持双人调班互换；支援派出自动退出排班池。</li>'
          '</ul></div>')
-    html('<div class="help-card"><div class="help-h">二、操作流程（5 步）</div><ol class="help-list">'
-         '<li><b>事前登记</b>：在「排班前人员情况」登记姓名全称、事由类别、起止日期、具体事由；可用 DeepSeek 解析后人工确认写入。</li>'
-         '<li><b>生成草稿</b>：在「智能排班」选周期生成；系统按事前登记自动置休并重排。</li>'
-         '<li><b>提交审核</b>：提交科主任、护士长。</li>'
-         '<li><b>双签发布</b>：陈志远确认医生排班、吴雅芳确认护理排班 → 生成正式排班表；科主任按周确认手术日程。</li>'
-         '<li><b>冲突替班</b>：请假/申请批准后生成缺口，由对应负责人选人校验并确认。</li>'
-         '</ol></div>')
-    html('<div class="help-card"><div class="help-h">三、账号与权限</div>'
-         '<div class="help-sub">20 个账号分 3 个板块 · 统一演示密码 <span class="help-code">demo123</span></div>'
-         '<ul class="help-list">'
-         '<li><b>科室管理（审核与管理）</b>：陈志远 · 科主任；吴雅芳 · 护士长。</li>'
-         '<li><b>医生组 7 人（含转岗医师马晓东）/ 护理组 11 人（含转岗护士高翔、林小满）（使用方）</b>：可用排班、事前登记、请假/外出申请、绩效申诉与各板块查看。</li>'
-         '<li>使用方不显示审核及管理类操作（审批、双签、替班确认、人员修改、规则配置等仅审核人可见可操作）。</li>'
-         '<li>切换账号请点右上角「退出登录」，重新选择板块与账号登录。</li>'
+    html('<div class="help-card"><div class="help-h">二、班种与排班规则</div><ul class="help-list">'
+         '<li><b>医生</b>：总住院固定段（周一至五「一线」+ 周日至四「夜班」、周六休）；其余医生轮值一线/夜班/急诊；<b>二线</b>由副主任医师及以上按周连续值班（每周 1 人、24 小时听班，独立行显示姓名，本人门诊/手术照常）；<b>手术跟台</b>仅医师马晓东（有手术日「跟班」，出门诊日保留门诊不排跟台）；病房护士不排手术班（配台属手术室护理单元）。</li>'
+         '<li><b>护士 5 个班种</b>：早班（A 08:00–16:00）、小夜（P 16:00–24:00）、大夜（N 24:00–次日 08:00）、<b>治疗班</b>（白班性质：上午集中完成输液、换药、拔管等治疗性操作，<b>不顶 APN 班</b>；在个人行排，每日 1–2 人可调）、<b>备班</b>（听班，仅护士、不叫二线班：在家待命，科室突发人力不足时呼叫返岗；独立灰绿行「备班」每格显示姓名，不占个人行，每日 1–3 人可调、默认 1 人）。</li>'
+         '<li><b>硬规则</b>：治疗班不与早班/小夜/大夜同日；备班人员当日不得同时排 APN 三班；每护理组每日 A/P/N/T 合计至少 1 名 N2 及以上在岗；徐丽丽（N0）大夜须同组 N2+ 同班带教（未修正时标红且不可发布）；大小夜班后强制休 24 小时；连续大夜上限 2 个；周工时上限 50 小时。</li>'
+         '<li><b>预设演示违规（3 处）</b>：杨柳 17–19 日连续大夜 3 个；徐丽丽（N0）9 日单独大夜；郑凯文手术日与固定门诊冲突。可在第 4 步修正或填写理由强制保留。</li>'
+         '<li><b>规则配置</b>：连续夜班上限、周工时上限、二线轮值间隔、总住院天数/休息日、夜班后强制休、孙晓萌听班、N2+ 覆盖、N0 带教、门诊/手术/教学互斥、每日治疗班人数、每日备班人数均可视化调整；保存后回到第 3 步重新生成生效。</li>'
+         '<li><b>配色（看板同款深色样式）</b>：门诊紫、手术暖橙、一线青绿、夜班橙、急诊玫红、跟班浅棕、二线琥珀；护士早班紫、小夜琥珀、大夜橙、治疗青绿、休息暗色；备班灰绿独立行；违规红框/强制橙框，hover 显示格子详情。</li>'
          '</ul></div>')
-    html('<div class="help-card help-card-ai"><div class="help-h">四、智能体与关键口径</div><ul class="help-list">'
-         '<li><b>AI 排班智能体 = 内置规则引擎（离线运行）</b>：生成草稿时自动规避登记日期，自动重排 N2+ 每日覆盖、孙晓萌夜班一线二线听班、N0 夜班带教、护士治疗班与每日备班；无法消解的结构性冲突保留为违规提示人工处理。</li>'
-         '<li><b>DeepSeek 大模型 = 可选在线能力</b>：仅做排班前登记解析与周期分析建议，需人工确认、不直接修改排班。</li>'
-         '<li><b>预设口径</b>：双周主排班为 0 预设违规的干净基线；月度排班（考勤 / 绩效口径）保留 3 处演示预设违规点。</li>'
+    html('<div class="help-card"><div class="help-h">三、账号、权限与审核</div><ul class="help-list">'
+         '<li><b>20 个账号分 3 个板块</b>（统一演示密码 demo123）：科室管理 2 人（陈志远·科主任、吴雅芳·护士长，具备审核/规则配置/发布权限）；医生组 7 人（含转岗医师马晓东）；护理组 11 人（含高翔、林小满）。普通使用方可查看排班、确认本人排班、提交请假/外出/绩效申诉，不显示管理操作。</li>'
+         '<li><b>单级审核</b>：医生/手术跟台 → 科主任；护士 → 护士长。请假/外出须提前 ≥7 天告知，不足 7 天标橙，批准须填写特批说明。</li>'
+         '<li><b>排班设置与规则配置</b>：由审核人（科主任 / 护士长）维护并留痕；导出、操作留痕、审核中心同步联动。</li>'
          '</ul></div>')
-    html('<div class="help-card"><div class="help-h">五、班次说明（APN 排班法与医生值班）</div>'
-         '<div class="small-note" style="margin-bottom:6px;line-height:1.7;">国内护理「APN 排班法」三个字母对应三班倒时间段（APN 是「早班-晚班-夜班」三班轮换的缩写，2010 年卫生部优质护理示范工程后成为国内医院病区标准排班模式）。</div>'
-         '<table class="simple" style="font-size:12.8px;margin-bottom:8px;"><tr><th>字母</th><th>全称含义</th><th>时间</th><th>俗称</th></tr>'
-         '<tr><td><b>A 班</b></td><td>A = AM（上午开始的早班/白班）</td><td>8:00–16:00</td><td>白班、早班</td></tr>'
-         '<tr><td><b>P 班</b></td><td>P = PM（下午开始的晚班）</td><td>16:00–24:00</td><td>小夜班、晚班</td></tr>'
-         '<tr><td><b>N 班</b></td><td>N = Night（夜班）</td><td>24:00–次日 8:00</td><td>大夜班</td></tr>'
-         '</table>'
-         '<div style="color:var(--text-2);font-size:12.8px;line-height:1.75;">医生班种结构（均为在班制，不值 24 小时；排班格子使用简洁简称：<b>一线 / 二线 / 急诊</b>）：</div>'
-         '<ul class="help-list">'
-         '<li><b>病房白班</b>：负责病房日常诊疗、收治出院、跑会诊（一线执行）；二线守病房、审核会诊意见、处置突发。</li>'
-         '<li><b>病房夜班</b>：负责病房夜间事务（一线在班 + 二线听班）。</li>'
-         '<li><b>急诊夜班</b>：负责急诊收治与急诊手术（一线 + 二线；急诊夜班二线须主治及以上且具备急诊手术能力），排班格子简称「急诊」。</li>'
-         '<li><b>显示简称</b>：病房白班/病房夜班「一线」均显示「<b>一线</b>」；病房白班二线、病房夜班二线显示「<b>二线</b>」，<b>二线班不分白班夜班，是24小时值班</b>（08:00–次日08:00，听班随叫随到）；急诊夜班一/二线均显示「<b>急诊</b>」。</li>'
-         '<li><b>层级</b>：一线由住院医师执行；二线为副主任医师及以上（按周连续值班一周，24 小时值班/听班，随叫随到）。孙晓萌不单独值夜班/急诊一线，须有二线听班；夜班后强制休覆盖病房夜班、急诊夜班两种。</li>'
-         '<li><b>普通会诊登记</b>：白班时段（08:00–16:00）内其他科室发起的普通会诊，在「绩效分配」页登记后系统自动归属当日「<b>一线</b>」名下，按次数×1.5 计入医生工作量（会诊分），审核人办理并留痕。</li>'
-         '<li><b>护理备班（仅护士）</b>：<b>护士不叫二线班，护士是备班</b>；备班为听班，每日 1 人（人数规则配置页可调），在家待命，科室突发人力不足时呼叫返岗；与医生二线同构但独立行展示——独立灰绿行「备班」，每格显示当日备班姓名，不占个人行（个人行仍显示其 APN/治疗/休息）；备班人员当日不得同时排早班/小夜/大夜 APN 三班。</li>'
-         '<li><b>护士排班（v0.56 替换版，5 个班种）</b>：早班（A 8:00–16:00，浅绿）/小夜（P 16:00–24:00，中绿）/大夜（N 24:00–8:00，深绿白字）+ <b>治疗班</b>（白班性质：上午集中完成输液、换药、拔管等治疗性操作，不顶 APN 班；每日 1–2 人可调；淡青绿「治疗」，在个人行）+ <b>备班</b>（听班，每日 1 人可调，在家待命呼叫返岗；独立灰绿行「备班」显示姓名，不占个人行）；治疗班不与 APN 同日、备班人员不得同日排 APN；每护理组每班至少 1 名 N2+ 在岗（每日 A/P/N/T 合计每组≥1 名 N2+）；<b>徐丽丽（N0）大夜须同组 N2+ 带教，修正前不可发布</b>；大小夜班后强制休 24 小时、连续大夜上限 2 个、周工时上限 50 小时；看板展示每人本周大夜数（超 2 个标红）；<b>病房护士不排手术班</b>（配台属手术室护理单元）。</li>'
-         '<li><b>原医助转岗（v0.55）</b>：马晓东→医生·住院医师·全科（手术跟台仅医生线，出门诊日不上跟台）；高翔→护士·护理一组、林小满→护士·护理二组（均为病房护士，排到护士区，按 APN/治疗/备班排班，不再排手术跟班）；不再设「医助」岗位。</li>'
+    html('<div class="help-card"><div class="help-h">四、考勤、绩效与看板联动</div><ul class="help-list">'
+         '<li><b>考勤基准</b>：排班发布后同步为考勤比对基准（早班 08:00–16:00、小夜 16:00–24:00、大夜 24:00–08:00、治疗班 08:00–16:00）；迟到/早退超阈值扣 2 分、漏打卡扣 3 分，人工核销/补卡通过取消扣分；已批准休假/支援中无需打卡。备班呼叫返岗写入考勤日表与返岗打卡，并生成「备班返岗」异常项供人工核销。</li>'
+         '<li><b>绩效口径</b>：医生按手术台次、门诊量、管床数、病历数、带教、普通会诊等；护士按护理工时（含大夜与治疗班，非休班次×8h）、夜班数、质控分；医助按跟台/跟诊；考核加减分与考勤扣分联动。审核人可人工调整指标/系数（必填理由留痕），其他人员仅可对本人绩效申诉。</li>'
+         '<li><b>科室看板</b>：总人数/今日出勤/待替班缺口/本月手术台次卡片可点击展开明细；已审核总排班按时间段查看（取已发布双周周期排班）；夜班热力图取最新审核排班；<b>大夜轮转公平性统计</b>展示每名护士本周大夜数，超 2 个标红。</li>'
          '</ul></div>')
-    try:
-        _hd = leave.recommended_leave_date()
-        _hli = db.get_person_by_name("李婷")
-        _hshift = ""
-        if _hli is not None:
-            _hinv = leave.compute_involved_shifts(_hli["id"], _hd, _hd)
-            if _hinv:
-                _hshift = "（当日班次 %s（%s，%s））" % (_hinv[0]["shift"], _hinv[0]["group_name"], _hinv[0].get("scope") or "月度")
-            else:
-                _hshift = "（当日班次 无班次）"
-    except Exception:
-        _hd = date.today()
-        _hshift = ""
-    html('<div class="help-card"><div class="help-h">六、请休假与替班联动规则（含演示推荐请假）</div>'
-         '<div class="help-sub">提前期与单级审核</div><ul class="help-list">'
-         '<li><b>提前期规则</b>：休假 / 外出等须提前 <b>≥7 天</b>告知；不足 7 天标橙「不足提前期」，审核通过须填写特批说明。</li>'
-         '<li><b>单级审核</b>：护士 → 护士长；医生 / 手术跟台 → 科主任。批准后按「双周优先、其次月度」为已排班次自动生成替班缺口。</li>'
-         '<li><b>假种与额度</b>：假种完整列表：年假（按工龄自动算）、病假、事假、婚假（一次性 N 天，默认 15 天）、产假/陪产假、育儿假（3 周岁以下子女，每孩每年 10 天）、学习假；婚假/育儿假额度参数在「智能排班 · 月度排班 · 规则配置」中按属地政策调整；额度支持人工修正（必填理由并留痕）。</li>'
-         '</ul>'
-         '<div class="help-sub" style="margin-top:8px;">演示推荐请假</div><ul class="help-list">'
-         '<li><b>演示推荐请假</b>：李婷 · 年假 · %s%s。该日为护理循环日 c=3：李婷 A 班、张倩 A 班（护理二组，在岗）、刘思思 P 班（护理二组 N2+）、郑丽华与吴雅芳当日休。'
-         '提交后由护士长（李婷为护士）单级审核；批准后若该日期在双周周期内则生成双周缺口（否则生成月度缺口）。忽略推荐、手动指定张倩替班：张倩原 A 班在护理二组自动调整为休，赴护理一组顶 A 班，全程零新增违规、无双班冲突。'
-         '（系统按「优先下月已有排班，其次本月」自动推荐日期，可手动改选其他日期。）</li></ul></div>' % (rules.fmt_md(_hd.isoformat()), esc(_hshift)))
-    html('<div class="help-card"><div class="help-h">七、审核与协调规则（单级审核 · 双签 · 替班）</div><ul class="help-list">'
-         '<li><b>单级审核与协调规则</b>：所有申请（请假、外出开会、支教、学习、其他）只由对应负责人单级审核——医生/手术跟台 → 科主任，护士 → 护士长；须提前 ≥7 天告知，不足 7 天标橙「不足提前期」，审核通过须填写特批说明。</li>'
-         '<li><b>双签发布</b>：双周排班须科主任（医生排班）与护士长（护理排班）双签确认后才生成正式排班表。</li>'
-         '<li><b>替班缺口</b>：审核通过后已排任务冲突自动生成替班缺口（双周优先，其次月度），由对应负责人确认替班。</li>'
-         '</ul></div>')
-    html('<div class="help-card"><div class="help-h">八、排班与替班规则口径</div>'
-         '<div class="help-sub">月度排班（规则配置与手动改班）</div><ul class="help-list">'
-         '<li><b>规则 1 落地口径</b>：每个护理组每天（A/P/N 合计）至少 1 名 N2 及以上护士在岗；N0 护士值 N 班当晚必须有同组 N2 及以上护士同上 N 班带教。医生规则：医护周六周日均正常上班值班并安排手术——医疗一组手术日周一/三/五/周日、医疗二组周二/四/周六，周末安排病房白班/病房夜班/急诊夜班（一线+二线听班，周日班种按周交替）；高年资固定门诊放非手术日；孙晓萌不单独值夜班/急诊一线（须有二线听班）；赵子豪可单独值夜班一线；夜班后次日休覆盖病房夜班、急诊夜班；连续夜班上限与周工时上限对医护均校验（原「每班均需 N2+」在 5 名 N2+、每周 5 天工作制下不可行，故采用可落地口径）。</li>'
-         '<li><b>规则配置生效</b>：保存后上方违规清单与实时校验立即按新参数计算（例如把连续夜班上限调到 3，杨柳的预设违规消失；调低到 1 会暴露更多连续夜班）。点击「重新生成下月草稿」后按新参数重新校验；预设 3 个演示点（杨柳连续夜班、徐丽丽 N0 单独夜班、郑凯文手术/门诊冲突）仍固定注入，用于演示规则开关效果。</li>'
-         '<li><b>违规与强制</b>：红色「未处理」违规需处理；点击「定位修改」将在下方编辑区默认选中该人员与该日期。已填写理由强制保留的违规显示为橙色「已强制」，不再计入未处理。当前为草稿时，发布后未处理的违规仍会保留标红，不会阻断发布。</li>'
-         '<li><b>演示提示</b>：① 修正违规——选中杨柳 17 日改 A/P（或将徐丽丽 9 日改 A/P、郑凯文冲突日改「手术日」或「门诊日」）可消除对应违规；② 强制排班——把杨柳 20 日「休」改为「N」会产生「连续夜班超限」，此时下方出现黄字警告与强制理由输入框，填写理由后点「强制排班」即可生效并在表格中显示橙色「已强制」。合法新班次按角色给出：医生=手术日/门诊日/教学/一线/二线/急诊/休（显示简称：病房白班/夜班一线→一线；二线班不分白班夜班，24小时值班→二线；急诊夜班一/二线→急诊）；护士=早班/小夜/大夜/治疗/休息（备班由系统独立行每日排班）；手术跟台医师马晓东=跟班/门诊/默认/休息。</li>'
-         '<li><b>表格显示</b>：医生显示 手术日/门诊日/教学/一线/二线/急诊/休（病房白班/夜班一线→一线；二线班不分白班夜班，24小时值班→二线；急诊夜班一/二线→急诊）；护士显示 早班/小夜/大夜/治疗/休息（护士排到护士区，病房护士不排手术班）；另设备班独立行（灰绿底，每日 1 人可调，每格显示当日备班姓名，不占个人行）；手术跟台仅医师马晓东（医生区，跟班/门诊/默认/休息，出门诊日不排跟台）。</li>'
-         '</ul>'
-         '<div class="help-sub" style="margin-top:8px;">两层周期排班（固定班层 + 周期排班层）</div><ul class="help-list">'
-         '<li><b>演示目标月与预置</b>：默认演示目标月为下下自然月（当前为 2 月）；预置李婷 2 月 10–12 日已批准年假、陈志远 2 月 20 日外出开会；王建国支援中整月不可排班。</li>'
-         '<li><b>可用性日历</b>：图例 可=可排班；假=已批准休假；外=公务外出；长=长期状态；援=支援中；登=排班前登记；离=离职（鼠标悬停查看原因）。不可用日期在任何生成步骤中均强制为「休」，不参与排班。</li>'
-         '<li><b>固定班模板与预约</b>：固定班模板一次设定长期生效、默认延续上月；人员或分组变动时在「排班设置」调整，新增/删除均留痕。手术日空档的预约手术台数仅作手术预约信息，不改变排班。</li>'
-         '<li><b>固定班层 · 教学活动</b>：预置「教学查房」（每周三下午 16:00，陈志远主持，全体住院医参加，1.0 课时）与「小讲课」（每周五晨会 15 分钟，轮流主讲，0.5 课时）；审核人可在第 2 步排班设置维护（新增/删除教学活动模板，长期生效并留痕）。生成排班时与门诊班/手术日一起套入，参加/主持人员当日格显示「教学」（蓝青色样式，与手术日/门诊区分）；系统自动做与手术日互斥校验：参加人员所在医疗组当日下午/当日有手术日安排或本人原为手术日时，提示「教学冲突」；不可排班人员不排教学并提示。小讲课由主治及以上在岗医师按周轮流主讲。</li>'
-         '<li><b>周期排班层</b>：在固定班空档按周轮换排医生班种（病房白班/病房夜班/急诊夜班 × 一线/二线，一线住院医执行、二线副主任医师及以上（连续一周、24小时值班/听班）；急诊夜班二线须具备急诊手术能力；孙晓萌不单独值夜班/急诊一线，须有二线听班）；夜班后强制休 24 小时（次日休）覆盖病房夜班、急诊夜班；连续夜班上限 2 个；周工时上限 50 小时；每人每周夜班数尽量均衡（默认开启，可在规则配置调整）；护士班种为 APN 三班 + 治疗班（个人行）+ 备班（独立行每日 1 人）；病房护士不排手术班（配台属手术室护理单元），手术跟台仅医师马晓东（出门诊日保留门诊不上手术跟台）。</li>'
-         '<li><b>预设演示违规</b>：① 杨柳 17–19 日连续 N 班 3 个；② 徐丽丽（N0）9 日单独 N 班无同组 N2+ 带教；③ 郑凯文 2/3 手术日与门诊日冲突（副主任医师首次重叠）。点选月视图格子可选中人员与日期改班（灰显格为不可用时段，已注明原因，不可排班）；也可用下拉选择或点击违规『点击定位』。已发布月份的临时公务外出 / 长期状态仍可登记并触发调班，其余可用性变更请走请休假 / 替班流程。</li>'
-         '</ul>'
-         '<div class="help-sub" style="margin-top:8px;">双周排班（主排班，14 天滚动周期）</div><ul class="help-list">'
-         '<li><b>生成与提交</b>：草稿或已驳回状态可提交审核；待审核 / 已发布周期不可重复提交。提交后须科主任（医生排班）与护士长（护理排班）双签确认，才生成正式排班表；门诊已随草稿提前 2 周锁定；手术 / 跟台按周确认后生效。</li>'
-         '<li><b>手术 / 跟台分周确认</b>：科主任按周确认手术日程；第 1 周手术可在第 1 周开始前 7 天起确认，第 2 周手术在第 2 周开始前 7 天（即周期开始日）起确认。</li>'
-         '<li><b>事前登记与校验</b>：生成 / 重新生成草稿时由排班智能体自动规避事前登记；当前校验 0 为通过，双周基线不含预设演示违规；草稿 / 待审核预览尚未成为正式排班表（须科主任、护士长双签后生效）。</li>'
-         '<li><b>表格显示</b>：双周排班表（14 天，周一至周日）医生显示 手术日/门诊日/教学/一线/二线/急诊/休（病房白班/夜班一线→一线；二线班不分白班夜班，24小时值班→二线；急诊夜班一/二线→急诊）；护士显示 A/P/N/治疗/休；手术跟台仅医师马晓东显示跟班；支援中人员不参与排班；若人员当日在其他护理组替班，单元格下方标注实际工作护理组；表格可横向滚动，左侧人员列固定。</li><li><b>表格图例</b>：橙色虚线「待确认」= 手术 / 跟台（待科主任按周确认）；深色 = 门诊整期锁定（随草稿提前 2 周排好）；悬停单元格可查看班次与确认状态。</li>'
-         '</ul>'
-         '<div class="help-sub" style="margin-top:8px;">替班缺口与推荐</div><ul class="help-list">'
-         '<li><b>推荐口径</b>：当日已排休 + 同类别 + 同层级或更高（当前默认 N2 及以上护理，规则配置可调）+ 本周夜班未超上限（当前默认 3 个，规则配置可调）。</li>'
-         '<li><b>指定与预演</b>：手动指定可不限推荐条件（列出全部同类别在岗人员及其当日原班次）；确认替班前自动预演全表校验，有违规需填写理由强制确认并留痕；替班后原请假人当日班次变为休，指定人当日原班次自动调整为休并赴缺口组顶班。</li>'
-         '<li><b>生效范围与权限</b>：双周缺口在双周周期内生效，月度缺口在月度排班内生效（已发布则同步生效）。确认权限：护士→护士长；医生/手术跟台→科主任。请假 / 外出等申请经对应负责人审核通过后，已排任务冲突会自动生成待替班缺口（双周优先，其次月度）。</li><li><b>双周人工修改</b>：仅科主任 / 护士长可在双周排班页「人工修改排班」修改已排（含已发布）双周排班；可直接点击「点击排班表格子快速定位修改」网格中的任意格子，自动预填该人员与日期，再选择新班次实时预演校验；不新增相关违规可直接保存，有新增相关违规须填写理由后强制保存并留痕；修改仅调整该单元格班次（tentative 归零），不改变周期状态与双签记录；同班次、类别不符班次、支援中人员、周期外日期会被拒绝；本周期全部人工修改记录在页面下方「人工修改留痕」逐条列出（时间 / 操作人 / 人员 / 原班次 → 新班次 / 强制理由 / 校验明细），操作留痕页同步可查。</li>'
-         '</ul></div>')
-    html('<div class="help-card"><div class="help-h">九、考勤与绩效口径</div>'
-         '<div class="help-sub">考勤判定</div><ul class="help-list">'
-         '<li><b>判定四类</b>：正常（绿）、迟到 / 早退（超阈值方计，扣 2 分）、漏打卡（扣 3 分）、非排班不计 / 无需打卡（灰色，不计异常与扣分）；上班迟到阈值与下班早退阈值默认 15 分钟，可在「智能排班 · 月度排班 · 规则配置」调整，保存后当月考勤自动重算。支援中人员、已批准休假覆盖日期显示「无需打卡」；休息日 / 无排班显示「非排班不计」。</li>'
-         '<li><b>扣分口径</b>：迟到 / 早退每次扣 2 分（超出阈值方计）；漏打卡每次扣 3 分；人工核销或补卡审批通过后扣分取消；驳回则维持原扣分。灰色记录为「非排班不计」或「无需打卡」，不计入异常与扣分。</li>'
-         '<li><b>模拟打卡</b>：模拟写入一条打卡记录并即时按当前阈值判定；下班时间早于班次开始按次日处理（如 P 班 16:19 → 次日 00:05、N / 夜班 23:50 → 次日 08:05）；留空一项可模拟漏打卡；模拟打卡与异常核销、补卡审批、调休额度调整由审核人办理。</li><li><b>打卡台账上传（Word / Excel / PDF）</b>：仅审核人（科主任 / 护士长）可上传 .docx / .xlsx / .pdf 打卡台账；表头需包含 姓名 / 日期 / 上班打卡 / 下班打卡；日期支持 YYYY-MM-DD、YYYY/M/D、YYYY.M.D，时间 HH:MM（可留空模拟漏打卡）；姓名须与系统人员全称一致；导入后按当前阈值即时判定、生成/同步考勤异常并留痕，无效行跳过并列出原因。</li>'
-         '<li><b>统计口径</b>：出勤班次 = 本月排班非休班次数；夜班工时 = 护士 N 班、医生一线 / 二线 × 8h；加班工时 = 按周一至周日统计，每人每周工时超过 40h 的部分累计（每班 8h）；调休额度 = 加班工时 ÷ 8 换算为天（再加人工调整）。支援中人员显示「支援中」，不参与签到异常统计。吴雅芳（机动）每周 6 班 = 48h（≤周工时上限 50h），用于展示加班 → 调休换算。</li>'
-         '</ul>'
-         '<div class="help-sub" style="margin-top:8px;">绩效分配</div><ul class="help-list">'
-         '<li><b>计算公式</b>：' + esc(performance.FORMULA_TEXT) + '</li>'
-         '<li><b>演示数据</b>：上一自然月为预置演示数据（已发布排班 + 已公示绩效，含 1 条人工调整与 1 条已处理申诉示例）；切换至当月可现场「生成 / 汇总绩效」并公示。导出包含明细列、公式中间量（工作量分、岗位均值、质量加减分、考勤扣分）与最终系数。</li>'
-         '<li><b>申诉与权限</b>：绩效汇总、系数调整、公示与申诉处理由科主任办理；员工可提交申诉，入口与处理均可见，不因登录身份阻断；该月绩效尚未公示时不可提交申诉。</li>'
-         '</ul></div>')
-    html('<div class="help-card"><div class="help-h">十、培训带教与晋升口径</div>'
-         '<div class="help-sub">继续医学教育学分</div><ul class="help-list">'
-         '<li><b>年度要求</b>：全员继续医学教育年度要求 25 学分、不少于 90 学时；政府指令性任务当年累计满 3 个月且考核合格，视同完成当年 25 学分；补录 / 导入由审核人办理并全程留痕。</li>'
-         '<li><b>台账口径</b>：李婷已获 22 分 / 要求 25 分，差 3 分标红；王建国为支援中（卫健委指令性帮扶任务当年累计 4 个月），指令性任务满 3 个月，当年学分已达标（视同 25 分，不显示普通分数）；其余 18 人当年台账合计 25–35 分。补录 / 导入学分后自动刷新「晋升管理」预审；每年达标线 25 分且不少于 90 学时。</li>'
-         '<li><b>CSV 批量导入</b>：离线导入，模拟从省级继教平台导出台账导入，不联网；CSV 列：姓名 / 项目 / 类别 / 学分 / 日期（如 2026-05-20）；姓名须为系统 20 人全称，日期支持 YYYY-MM-DD、YYYY/M/D、YYYY.M.D，类别未识别归「其他」；无效行跳过并列出原因，依据说明自动记录为导入行。</li>'
-         '<li><b>王建国视同标记</b>：其『指令性任务满 3 个月，当年学分已达标』标记由支援模块自动写入，不可通过手工录入或 CSV 修改；确需人工调整须填写理由并留痕。</li>'
-         '<li><b>与晋升联动</b>：李婷 N2→N3 在「晋升管理」走个人申报 + 系统预审（学分在培训带教补录 / 导入后自动满足并刷新预审）。</li>'
-         '</ul>'
-         '<div class="help-sub" style="margin-top:8px;">晋升管理</div><ul class="help-list">'
-         '<li><b>制度依据</b>：① 职称晋升：申报副高及以上职称须累计一年以上基层 / 对口支援经历；援外、援藏、援疆、援青经历同等条件优先。② 继续医学教育：每年继续教育学分不少于 25 分且不少于 90 学时；政府指令性任务当年累计满 3 个月且考核合格，视同完成当年 25 学分。③ 年度考核：近三年年度考核均需合格以上。④ 一票否决：处于投诉 / 差错 / 处分影响期内的人员不得申报晋升。⑤ 双通道：职称晋升（住院医师→主治医师→副主任医师→主任医师；护士→护师→主管护师→副主任护师→主任护师）与院内能级晋升（N0→N1→N2→N3→N4）。</li>'
-         '<li><b>流程</b>：个人申报（职称晋升 / 院内能级晋升）→ 系统预审 → 科室民主测评 → 科主任签署科室推荐意见 → 上报院人事处 / 医务处（科室环节不含公示，院内统一公示由人事处组织）→ 结果回写（更新职称 / 能级，排班规则联动生效）。</li>'
-         '<li><b>预审与测评</b>：逐项核对表（✓ 满足 / × 未满足）；非自动项可人工修正并必填说明留痕；继教学分项由学分台账自动判定，补录后同步；当年学分不足与违规记录影响期为刚性条件，不可人工修正。科室民主测评：科内成员打分（0–100 分），平均分 ≥80 且参评人数 ≥ 2/3 为通过；科室环节不含公示，由审核人录入。</li>'
-         '<li><b>结果回写与排班联动</b>：职称晋升通过 → 更新职称；院内能级晋升通过 → 更新护士能级；副主任医师及以上自动获得二线班资格（按周连续值班、24 小时值班/听班）；N2+ 满足护理带教 / 夜班覆盖资格；N3 解锁护理组长候选资格（下一次排班 / 校验自动按新资质生效）。</li>'
-         '</ul></div>')
-    html('<div class="help-card"><div class="help-h">十一、派遣支援口径</div><ul class="help-list">'
-         '<li><b>制度依据与规则</b>：① 对口帮扶选派：选派业务骨干，任务期限连续不少于 6 个月；任务来源分卫健委指令性帮扶任务、医联体协议任务、应急支援三类。② 派驻待遇：支援期间保留人事关系与原绩效（基本绩效系数 1.000），按自然天数计发基层工作津贴（120 元/天）与交通生活补助（40 元/天）。③ 职称晋升：申报副高及以上职称须累计一年以上基层 / 对口支援经历；援外、援藏、援疆、援青经历同等条件优先。④ 继续医学教育：每年继续教育学分不少于 25 分且不少于 90 学时；政府指令性任务当年累计满 3 个月且考核合格，视同完成当年 25 学分。⑤ 申报门槛：近三年年度考核均需合格以上；处于投诉 / 差错 / 处分影响期内的一票否决，不得申报晋升。</li>'
-         '<li><b>双通道流程</b>：组织选派 / 个人申请 → 审批 → 上报人事处备案 → 派出；其中<b>医师 / 手术跟台由科主任直接审核，不经过护士长</b>，护理人员为护士长审批 → 科主任审批；派出后自动联动排班、考勤、绩效、学分、晋升。</li>'
-         '<li><b>在援管理</b>：当年指令性任务累计满 3 个月后自动视同完成当年学分；到期前 15 天系统给出期满提醒，期满返岗与考核鉴定由审核人（科主任 / 护士长）办理。</li>'
-         '<li><b>在招任务与申请</b>：在招任务可自主报名——以当前登录人提交个人意愿说明，系统硬条件自动资格审查（不符合当场退回并注明原因）；组织选派筛选条件由审核人调整并留痕，当前为默认口径只读展示候选结果；派遣确认与人力不足预警处理由审核人办理。</li>'
-         '</ul></div>')
-    html('<div class="help-card"><div class="help-h">十二、人员档案、排班前登记与通用口径</div><ul class="help-list">'
-         '<li><b>假种与额度</b>：完整假种：年假（按工龄自动算）、病假、事假、婚假（一次性 N 天，默认 15 天，规则配置页可按属地政策调整）、产假/陪产假、育儿假（3 周岁以下子女，每孩每年 10 天，参数可调，默认按 1 名子女计）、学习假；调休额度按考勤加班换算（另在考勤页调整）。额度口径：' + esc(leave.quota_formula_text(rules.get_config())) + '；额度支持人工修正（必填理由、全程留痕）。</li>'
-         '<li><b>人员档案</b>：新增与修改由审核人办理；年假额度按入职日期对应的工龄自动计算；新增人员参与后续排班草稿生成（未匹配到固定模板时默认排休，护士按 APN/治疗/备班规则自动排班）。带教资格：默认主治及以上医师具备规培带教资格，档案列表与详情卡中标注；教学分计入医生绩效工作量（带教规培学员数×2.0 + 授课课时×1.5，仅具备带教资格者计入）。</li>'
-         '<li><b>排班前登记</b>：排班前登记不可排班事项；排班智能体在生成草稿时自动规避并重排（将对应日期置休并重排夜班二线听班、护士治疗班/备班与 N2+ 覆盖）。预检为保守结构性判断：N2+ 每日覆盖缺口与孙晓萌夜班一线二线听班缺口；生成草稿时内置规则引擎还会执行完整校验与自动重排；可在页面下方「DeepSeek 智能分析」获取进一步协调建议（仅为建议，需人工确认）。</li>'
-         '<li><b>DeepSeek 智能能力</b>：自然语言登记解析结果仅为建议，需人工确认 / 点击「确认写入登记」后逐条写入并留痕；周期分析将本周期事前登记、排班草稿与规则参数发送至 DeepSeek 生成人力风险与协调建议，结果仅作参考、需人工判断，不会直接修改排班或登记。未配置 API Key 时仍可使用手动登记与内置规则引擎预检。</li>'
-         '<li><b>操作留痕</b>：所有关键操作（含强制排班理由、人工调整、审批意见等）均记录在「操作留痕」页，可按模块、操作人、是否强制筛选与关键字搜索；「是否强制」= 是 的记录（强制排班 / 强制调班 / 强制替班）在「理由」列展示填写理由。</li>'
-         '</ul></div>')
-    _phy_cards = "".join(
-        '<div class="small-note" style="margin-top:6px;"><b>%s</b></div><ul class="help-list">%s</ul>' % (
-            esc(stage), "".join("<li>%s</li>" % esc(x) for x in items))
-        for stage, items in training.PHYSICIAN_TRAINING_LISTS)
-    _nur_cards = "".join(
-        '<div class="small-note" style="margin-top:6px;"><b>%s</b></div><ul class="help-list">%s</ul>' % (
-            esc(stage), "".join("<li>%s</li>" % esc(x) for x in items))
-        for stage, items in training.LEVEL_TRAINING_LISTS)
-    html('<div class="help-card"><div class="help-h">十三、医护人员晋升培训清单</div>'
-         '<div class="help-sub">医师职称晋级培训清单（住院医师 → 主任医师）</div>' + _phy_cards +
-         '<div class="help-sub" style="margin-top:8px;">护士层级晋级培训清单（N0 → N4）</div>' + _nur_cards +
-         '</div>')
-    html('<div class="help-card"><div class="help-h">十四、排班分工、个人确认与手术排台表上传</div><ul class="help-list">'
-         '<li><b>排班角色分工</b>：医生/手术跟台排班由在岗副主任医师（郑凯文）负责生成与修改并分管提交，科主任（陈志远）审核；护理排班由在岗 N3 护士（郑丽华）负责生成与修改并分管提交，护士长（吴雅芳）审核。普通医师 / 手术跟台 / 护士无排班生成与修改权限，仅可查看排班、确认本人排班与申请改班。</li>'
-         '<li><b>改班申请</b>：普通人员仅可为本人当前周期的排班提交改班申请（选择日期、申请新班次并填写理由）；科主任负责审核医生/手术跟台的改班申请，护士长负责审核护理的改班申请。批准时按双周校验：不新增相关违规直接生效；有新增违规须填写审核意见作为强制理由并留痕；驳回须填写审核意见。改班记录与人工修改记录均在「操作留痕」及双周页「人工修改留痕」可查。</li>'
-         '<li><b>个人确认与分管提交</b>：每位人员只可在「我的排班确认」确认本人排班（后端校验只能确认本人）；页面显示医生/手术跟台与护士确认进度。医生/手术跟台全部确认后，副主任医师可「提交医生/手术跟台排班审核」；全部护士确认后，N3 可「提交护理排班审核」；提交后进入审核中心由科主任 / 护士长分别签认，双签通过后生成正式双周排班表。审核中心待审核卡显示双方提交人、个人确认进度并内嵌具体智能排班表。</li>'
-         '<li><b>手术排台表上传（Word / Excel / PDF）</b>：智能排班页「上传手术排台表」窗口由副主任医师或科主任操作；支持 .docx / .xlsx / .pdf，表头需含 日期、医疗组或医生（至少一项），台数、备注可选；导入后生成双周排班或月度两层智能排班时与排班前人员情况共同生效：匹配的医生（或医疗组内医生）当日置「手术日」；该医生当日不可排班（休假 / 外出 / 长期状态 / 事前登记等）则保留「休」并在生成说明中提示；确认/重排仍按规则引擎执行并留痕。</li>'
+    html('<div class="help-card"><div class="help-h">五、其他要点</div><ul class="help-list">'
+         '<li><b>排班前登记</b>：可在「排班前人员情况」登记不可排事项，生成时自动规避并重排；DeepSeek 智能分析仅提供建议，不直接修改排班或登记。</li>'
+         '<li><b>全链条留痕</b>：人工调整、强制排班、替班确认、调班、发布、请假审核、支援派出等均写入「操作留痕」，可按模块/操作人/关键字查询。</li>'
+         '<li><b>人员档案/培训/晋升/支援</b>：相关口径与流程在各功能板块页面查看；支援期间退出排班池并保留基本绩效 1.000 与支援补贴；职称/能级晋升通过后自动更新排班资格（如副主任医师及以上可值二线）。</li>'
          '</ul></div>')
     _hc1, hc2 = st.columns([4.6, 1.2])
     if hc2.button("关闭", key="btn_help_close", type="primary", use_container_width=True):
