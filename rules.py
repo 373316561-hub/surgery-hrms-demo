@@ -41,6 +41,91 @@ DEFAULT_RULES = {
     "nurse_backup_daily_count": 1,
 }
 
+# ---------------------------------------------------------------------------
+# v0.60：统一规则分类（硬约束 / 软约束 / 提示项）——发布门槛与替班推荐共用
+# 说明：未列出的规则默认按「硬约束」处理（安全优先，避免新规则绕过发布门槛）。
+# ---------------------------------------------------------------------------
+RULE_CLASS_HARD = "硬约束"
+RULE_CLASS_SOFT = "软约束"
+RULE_CLASS_INFO = "提示项"
+RULE_CLASSIFICATION = {
+    # 硬约束：必须修正后才能发布；强制发布须逐项填写理由、记录操作人/时间/违规明细并二次确认
+    "n0_night_needs_n2": RULE_CLASS_HARD,
+    "n2_daily_coverage": RULE_CLASS_HARD,
+    "max_night_streak": RULE_CLASS_HARD,
+    "rest_after_night": RULE_CLASS_HARD,
+    "weekly_hours_limit": RULE_CLASS_HARD,
+    "surgery_clinic_mutex": RULE_CLASS_HARD,
+    "sun_needs_second_line": RULE_CLASS_HARD,
+    "doctor_first_line_qualification": RULE_CLASS_HARD,
+    "doctor_second_line_qualification": RULE_CLASS_HARD,
+    "emergency_night_qualification": RULE_CLASS_HARD,
+    "second_line_qualification": RULE_CLASS_HARD,
+    "second_line_interval": RULE_CLASS_HARD,
+    "emergency_duplicate": RULE_CLASS_HARD,
+    "nurse_treatment_mutex": RULE_CLASS_HARD,
+    "nurse_backup_qualification": RULE_CLASS_HARD,
+    "nurse_backup_apn_mutex": RULE_CLASS_HARD,
+    "assistant_follow": RULE_CLASS_HARD,
+    "support_excluded": RULE_CLASS_HARD,
+    # 软约束：用于公平性/体验提醒，不阻断正常发布（强制替班也不作为硬拒绝）
+    "night_balance": RULE_CLASS_SOFT,
+    "night_balance_enabled": RULE_CLASS_SOFT,
+    # 提示项：仅提示人工确认，不阻断发布
+    "teaching_mutex": RULE_CLASS_INFO,
+}
+RULE_CLASS_NAMES = {
+    "n0_night_needs_n2": "N0 夜班需同组 N2+ 带教",
+    "n2_daily_coverage": "N2+ 每日覆盖不足",
+    "max_night_streak": "连续夜班超限",
+    "rest_after_night": "夜班后未休息",
+    "weekly_hours_limit": "周工时超限",
+    "surgery_clinic_mutex": "手术日/门诊日冲突",
+    "sun_needs_second_line": "夜班一线无二线听班",
+    "doctor_first_line_qualification": "一线班资格不符",
+    "doctor_second_line_qualification": "二线班资格不符",
+    "emergency_night_qualification": "急诊夜班二线资格不符",
+    "second_line_qualification": "二线值班资格不符",
+    "second_line_interval": "二线轮值间隔不足",
+    "emergency_duplicate": "急诊与一线/夜班重复",
+    "nurse_treatment_mutex": "治疗班与APN/其他班次同日重复",
+    "nurse_backup_qualification": "护理备班资格不符",
+    "nurse_backup_apn_mutex": "备班与APN班次同日冲突",
+    "assistant_follow": "医助跟随不符",
+    "support_excluded": "支援中人员被排班",
+    "night_balance": "夜班公平性提醒（软约束）",
+    "teaching_mutex": "教学与手术日互斥提示",
+}
+
+
+def rule_class(rule):
+    return RULE_CLASSIFICATION.get(rule or "", RULE_CLASS_HARD)
+
+
+def is_hard_rule(rule):
+    return rule_class(rule) == RULE_CLASS_HARD
+
+
+def is_soft_rule(rule):
+    return rule_class(rule) == RULE_CLASS_SOFT
+
+
+def is_info_rule(rule):
+    return rule_class(rule) == RULE_CLASS_INFO
+
+
+def get_rule_classification():
+    """返回统一规则分类表（供界面/测试/文档引用）。"""
+    names = RULE_CLASS_NAMES
+    rows = []
+    for rule, cls in RULE_CLASSIFICATION.items():
+        if rule == "night_balance_enabled":
+            continue
+        rows.append({"rule": rule, "name": names.get(rule, RULE_LABELS.get(rule, rule)),
+                     "class": cls, "hard": cls == RULE_CLASS_HARD})
+    return rows
+
+
 RULE_LABELS = {
     "max_night_streak": "连续夜班上限（个）",
     "weekly_hours_limit": "周工时上限（小时）",
@@ -270,7 +355,8 @@ def validate_schedule(month, rows, persons, config, month_str=None, exempt=None)
             sig = "%s|%s|%s" % (rule, pid if pid is not None else 0, ",".join(sorted(dlist)))
         pname = person_by_id[pid]["name"] if pid in person_by_id else "—"
         violations.append({
-            "rule": rule, "rule_name": rule_name, "person_id": pid, "person_name": pname,
+            "rule": rule, "rule_name": rule_name, "class": rule_class(rule),
+            "person_id": pid, "person_name": pname,
             "dates": sorted(dlist), "date": anchor, "message": msg, "signature": sig,
             "forced": False, "forced_reason": "", "forced_by": "", "forced_at": "",
         })

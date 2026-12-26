@@ -490,93 +490,296 @@ def _weekly_night_count(person_id, month_rows, dstr, category):
     return cnt
 
 
-def recommend_substitutes(gap, cfg=None):
-    """推荐口径：当日已排休 + 同类别 + 层级/职称达标（默认 N2 及以上）+ 本周夜班未超上限（默认 3）。"""
-    if (gap.get("scope") or "月度") == "双周" and not _smart_gap_key(gap):
-        return biweek.recommend_substitutes(gap, cfg)
+def _gap_availability_map(gap):
+    key = gap.get("period_key") or gap.get("month") or ""
+    if not key:
+        return {}
+    try:
+        import smart_schedule as _ss
+        return _ss.availability_map(key)
+    except Exception:
+        return {}
+
+
+def _entry_shift(person_id, work_date):
+    try:
+        e = sch.unified_schedule_entry(person_id, work_date)
+        return e.get("shift") or "休"
+    except Exception:
+        return "休"
+
+
+def _is_night_shift(shift, category):
+    return (shift or "") in (rules.NIGHT_STATES.get(category) or set())
+
+
+def _qualification_for_gap(p, gap, orig, cfg):
+    """资格校验（护士/医生各自资质要求，同一套硬约束原则）。返回 (ok, 资质说明, 排除原因)。"""
+    cat = p.get("category") or ""
+    mode = cfg.get("substitute_level_mode", "N2+")
+    shift = gap.get("shift") or ""
+    if cat == "护士":
+        if mode == "N2+":
+            need_rank = 2
+            req_txt = "N2 及以上"
+            desc_txt = "N2+"
+        else:
+            need_rank = rules.level_rank(orig.get("nurse_level") or "")
+            req_txt = "%s 及以上（同层级+）" % (orig.get("nurse_level") or "N2")
+            desc_txt = "≥%s" % (orig.get("nurse_level") or "—")
+        lvl = p.get("nurse_level") or "—"
+        if rules.level_rank(p.get("nurse_level") or "") < need_rank:
+            return False, "", "资质不符：%s 未达 %s 要求" % (lvl, req_txt)
+        return True, "资质：%s（达 %s 要求）" % (lvl, desc_txt), ""
+    if cat == "医生":
+        title = p.get("title") or "—"
+        tr = rules.title_rank(p.get("title") or "")
+        if shift in rules.DOCTOR_FIRST_LINE_SHIFTS or shift == "一线":
+            if title != "住院医师":
+                return False, "", "资质不符：%s 班须由住院医师担任（现职称 %s）" % (rules.short_shift_name(shift) or shift, title)
+            if p.get("needs_backup"):
+                return False, "", "资质不符：%s 需二线听班搭班，不单独值一线" % (p.get("name") or "")
+            return True, "资质：住院医师（一线要求）", ""
+        if shift in rules.DOCTOR_SECOND_LINE_SHIFTS or shift == "二线":
+            if tr < 2:
+                return False, "", "资质不符：%s 班须主治及以上（现职称 %s）" % (rules.short_shift_name(shift) or shift, title)
+            if "急诊" in shift and not rules.has_emergency_surgery_ability(p):
+                return False, "", "资质不符：急诊夜班二线须具备急诊手术能力"
+            return True, "资质：%s（主治及以上%s）" % (title, "，具备急诊手术能力" if "急诊" in shift else ""), ""
+        if shift in ("夜班", "急诊"):
+            if tr < 2:
+                return False, "", "资质不符：%s 班须主治及以上（现职称 %s）" % (shift, title)
+            if p.get("needs_backup"):
+                return False, "", "资质不符：%s 夜班/急诊须二线听班搭班，不单独顶班" % (p.get("name") or "")
+            return True, "资质：%s（主治及以上）" % title, ""
+        return True, "资质：%s（医生类别符合）" % title, ""
+    return True, "资质：%s（%s类别符合）" % (p.get("title") or "—", cat or "同"), ""
+
+
+def _qualification_bonus(p, gap, orig, cfg):
+    cat = p.get("category") or ""
+    if cat == "护士":
+        need = 2 if cfg.get("substitute_level_mode", "N2+") == "N2+" else rules.level_rank(orig.get("nurse_level") or "")
+        return max(0, rules.level_rank(p.get("nurse_level") or "") - need) * 2
+    if cat == "医生":
+        shift = gap.get("shift") or ""
+        if shift in rules.DOCTOR_FIRST_LINE_SHIFTS or shift == "一线":
+            need = 1
+        elif shift in rules.DOCTOR_SECOND_LINE_SHIFTS or shift == "二线" or shift in ("夜班", "急诊"):
+            need = 2
+        else:
+            need = 0
+        return max(0, rules.title_rank(p.get("title") or "") - need) * 2
+    return 0
+
+
+def _weekly_nights_after(person_id, gap_date, category, gap_shift):
+    mon, sun = _week_of(gap_date)
+    cnt = 0
+    d = db.parse_date(mon)
+    end = db.parse_date(sun)
+    while d <= end:
+        ds = d.isoformat()
+        sh = gap_shift if ds == gap_date else _entry_shift(person_id, ds)
+        if _is_night_shift(sh, category):
+            cnt += 1
+        d += timedelta(days=1)
+    return cnt
+
+
+def _weekly_hours_after(person_id, gap_date, gap_shift):
+    mon, sun = _week_of(gap_date)
+    hours = 0
+    d = db.parse_date(mon)
+    end = db.parse_date(sun)
+    while d <= end:
+        ds = d.isoformat()
+        sh = gap_shift if ds == gap_date else _entry_shift(person_id, ds)
+        if sh and sh != "休":
+            hours += rules.SHIFT_WORK_HOURS
+        d += timedelta(days=1)
+    return hours
+
+
+def _consecutive_work_after(person_id, gap_date, gap_shift):
+    def working(ds):
+        sh = gap_shift if ds == gap_date else _entry_shift(person_id, ds)
+        return bool(sh and sh != "休")
+    d0 = db.parse_date(gap_date)
+    total = 1 if (gap_shift and gap_shift != "休") else 0
+    d = d0 - timedelta(days=1)
+    steps = 0
+    while steps < 14 and working(d.isoformat()):
+        total += 1; d -= timedelta(days=1); steps += 1
+    d = d0 + timedelta(days=1)
+    steps = 0
+    while steps < 14 and working(d.isoformat()):
+        total += 1; d += timedelta(days=1); steps += 1
+    return total
+
+
+def get_substitute_recommendation(gap, cfg=None):
+    """统一替班推荐（月度 / 历史双周 / 智能双周均适用）：
+    1) 先按硬约束排除（资质、当日可用性、与其他硬违规：夜班后休息/连续夜班/周工时/能级/门诊手术互斥等）；
+    2) 合规人选按 资质、组别、当日可用、夜班后休息、连续工作、周工时、夜班公平性 综合评分排序；
+    3) 返回推荐理由、排除原因与无合规人选提示。"""
     if cfg is None:
         cfg = rules.get_config()
     persons = db.get_persons()
     p_by_id = {p["id"]: p for p in persons}
-    orig = p_by_id.get(gap["person_id"])
+    orig = p_by_id.get(gap.get("person_id")) if gap else None
+    result = {"gap": gap, "recommended": [], "excluded": [], "total_candidates": 0,
+              "compliant_count": 0, "message": ""}
+    if gap is None or orig is None:
+        result["message"] = "缺口或请假人不存在，无法生成推荐。"
+        return result
+    gap_date = gap.get("gap_date") or ""
+    gap_shift = gap.get("shift") or ""
+    gap_group = gap.get("group_name") or orig.get("group_name") or ""
+    category = orig.get("category") or ""
+    avail_map = _gap_availability_map(gap)
+    limit_night = int(cfg.get("substitute_weekly_night_limit", 3))
+    limit_hours = int(cfg.get("weekly_hours_limit", 50))
+    gap_is_night = _is_night_shift(gap_shift, category)
+    recommended = []
+    excluded = []
+    for p in persons:
+        if p["id"] == orig["id"] or p["status"] != "在岗" or p.get("category") != category:
+            continue
+        result["total_candidates"] += 1
+        reasons_ex = []
+        cur_shift = "休"
+        cur_group = p.get("group_name") or ""
+        # 1) 当日可用性（已批准休假/外出/排班前登记/支援等）
+        ae = avail_map.get((p["id"], gap_date))
+        if ae is not None:
+            reasons_ex.append("当日不可用：%s（%s，%s）" % (
+                ae.get("label") or "不可排班", ae.get("reason") or "不可用", ae.get("source") or "可用性"))
+        else:
+            cur_info = sch.unified_schedule_entry(p["id"], gap_date)
+            cur_shift = cur_info.get("shift") or "休"
+            cur_group = cur_info.get("group_name") or p.get("group_name") or ""
+            if cur_shift not in ("休", ""):
+                reasons_ex.append("当日已排班（原班次 %s），非休息不可优先推荐" % cur_shift)
+        # 2) 资质
+        q_ok, q_desc, q_err = _qualification_for_gap(p, gap, orig, cfg)
+        if not q_ok:
+            reasons_ex.append(q_err)
+        # 3) 夜班公平性上限（硬性预检；预览也会校验）
+        nights_after = _weekly_nights_after(p["id"], gap_date, category, gap_shift)
+        nights_before = _weekly_nights_after(p["id"], gap_date, category, cur_shift)
+        if nights_after > limit_night:
+            reasons_ex.append("夜班公平性/上限：本周夜班（含替班）%d 个，超过上限 %d 个" % (nights_after, limit_night))
+        # 4) 预演校验硬违规（统一走 preview_substitution，按 rule class 区分硬/软/提示）
+        if not reasons_ex:
+            pv = preview_substitution(gap["id"], p["id"])
+            if not pv.get("ok"):
+                reasons_ex.append("预演不通过：%s" % (pv.get("msg") or "无法预演"))
+            else:
+                hard_rel = [v for v in (pv.get("relevant") or []) if rules.is_hard_rule(v.get("rule"))]
+                if hard_rel:
+                    for v in hard_rel:
+                        reasons_ex.append("触发硬约束：%s（%s）" % (
+                            v.get("rule_name") or v.get("rule") or "硬违规",
+                            v.get("message") or ""))
+        if reasons_ex:
+            # 去重保序
+            uniq_r = []
+            for x in reasons_ex:
+                if x not in uniq_r:
+                    uniq_r.append(x)
+            excluded.append({"person": p, "reasons": uniq_r, "reason": "；".join(uniq_r),
+                             "current_shift": cur_shift, "group_name": cur_group})
+            continue
+        # 4) 综合评分与推荐理由
+        group_same = (p.get("group_name") or "") == (gap_group or "")
+        hours_after = _weekly_hours_after(p["id"], gap_date, gap_shift)
+        consecutive = _consecutive_work_after(p["id"], gap_date, gap_shift)
+        score = 0.0
+        score += 30.0 + _qualification_bonus(p, gap, orig, cfg)
+        score += 20.0 if group_same else 5.0
+        score += 20.0  # 当日可用（已排休/无排班）
+        score += 15.0  # 夜班后休息合规（硬校验通过）
+        if consecutive <= 5:
+            score += 15.0
+        elif consecutive == 6:
+            score += 8.0
+        elif consecutive == 7:
+            score += 4.0
+        else:
+            score += max(0.0, 12.0 - (consecutive - 5) * 2.0)
+        if hours_after <= 40:
+            score += 15.0
+        elif hours_after <= 48:
+            score += 10.0
+        elif hours_after <= limit_hours:
+            score += 5.0
+        if gap_is_night:
+            score += max(0.0, 20.0 - 4.0 * max(0, nights_after - 1))
+        else:
+            score += max(0.0, 15.0 - 3.0 * nights_after)
+        reasons = [
+            q_desc,
+            "组别：%s（%s）" % (p.get("group_name") or "—", "同组优先" if group_same else "跨组，仅作备选"),
+            "当日可用：已排休/无排班",
+            "夜班后休息：合规（无夜班后未休；替班后次日休息满足要求）",
+            "连续工作：替班后连续 %d 天（%s）" % (consecutive, "合理" if consecutive <= 6 else "偏长，降权"),
+            "周工时：替班后约 %dh（上限 %dh，%s）" % (hours_after, limit_hours, "合规" if hours_after <= limit_hours else "超限"),
+            "夜班公平性：本周夜班 %d 个（替班后 %d 个，≤%d）" % (nights_before, nights_after, limit_night),
+        ]
+        recommended.append({
+            "person": p, "reason": "；".join(reasons), "reasons": reasons,
+            "score": round(score, 2), "weekly_nights": nights_before, "weekly_nights_after": nights_after,
+            "weekly_hours": hours_after, "consecutive_days": consecutive,
+            "group_same": group_same, "current_shift": cur_shift, "current_group": cur_group,
+        })
+    recommended.sort(key=lambda x: (-x["score"], -x["weekly_nights_after"],
+                                    rules.level_rank(x["person"].get("nurse_level") or "") if category == "护士" else rules.title_rank(x["person"].get("title") or ""),
+                                    x["person"]["id"]))
+    for i, x in enumerate(recommended):
+        x["rank"] = i + 1
+    result["recommended"] = recommended
+    result["excluded"] = excluded
+    result["compliant_count"] = len(recommended)
+    if recommended:
+        result["message"] = "合规推荐 %d 人 / 同类别候选 %d 人；已按资质、组别、当日可用、夜班后休息、连续工作、周工时、夜班公平性综合排序。" % (
+            len(recommended), result["total_candidates"])
+    else:
+        result["message"] = "当前无合规推荐人选：%d 名同类别候选均因硬约束/资质不符/当日不可用/已排班等被排除；不将不合规人员列为优先推荐。如需指定个别人员，请使用「忽略推荐，手动指定」并在预演中核对风险、填写理由强制确认（留痕）。" % result["total_candidates"]
+    return result
+
+
+def recommend_substitutes(gap, cfg=None):
+    """返回合规推荐人选（兼容旧接口字段：person/reason/weekly_nights/current_shift，并新增 rank/score/reasons）。"""
+    return get_substitute_recommendation(gap, cfg)["recommended"]
+
+
+def candidates_for_gap(gap, detail=None):
+    """全部同类别在岗候选（供手动指定），并标注是否合规推荐、综合分与排除原因。"""
+    if detail is None:
+        detail = get_substitute_recommendation(gap)
+    orig = db.get_person(gap["person_id"]) if gap else None
     if orig is None:
         return []
-    rows = sch.get_month_rows(gap["month"])
-    lk = sch.rows_lookup(rows)
-    limit = int(cfg.get("substitute_weekly_night_limit", 3))
-    mode = cfg.get("substitute_level_mode", "N2+")
-    is_night_gap = gap["shift"] in ("N", "一线", "二线", "夜班", "急诊")
-    _smart_avail = None
-    try:
-        import smart_schedule as _ss_mod2
-        _sk = _smart_gap_key(gap)
-        if _sk:
-            _smart_avail = _ss_mod2.availability_map(_sk)
-    except Exception:
-        _smart_avail = None
-    recommended = []
-    for p in persons:
-        if p["id"] == gap["person_id"] or p["status"] != "在岗":
-            continue
-        if p["category"] != orig["category"]:
-            continue
-        if _smart_avail is not None and (p["id"], gap["gap_date"]) in _smart_avail:
-            continue
-        r = lk.get((p["id"], gap["gap_date"]))
-        cur = r["shift"] if r else None
-        if cur != "休":
-            continue
-        level_ok = True
-        level_desc = ""
-        if p["category"] == "护士":
-            if mode == "N2+":
-                level_ok = rules.level_rank(p.get("nurse_level")) >= 2
-                level_desc = "%s（≥N2）" % (p.get("nurse_level") or "")
-            else:
-                level_ok = rules.level_rank(p.get("nurse_level")) >= rules.level_rank(orig.get("nurse_level"))
-                level_desc = "%s（≥%s）" % (p.get("nurse_level") or "", orig.get("nurse_level") or "")
-        elif p["category"] == "医生":
-            if gap["shift"] in ("一线", "二线", "夜班", "急诊"):
-                level_ok = rules.title_rank(p.get("title")) >= 2
-                level_desc = "%s（主治及以上）" % p.get("title")
-            else:
-                level_desc = p.get("title") or ""
-            if gap["shift"] in ("一线", "夜班", "急诊") and p.get("needs_backup"):
-                level_ok = False
-        if not level_ok:
-            continue
-        wn = _weekly_night_count(p["id"], rows, gap["gap_date"], p["category"])
-        if is_night_gap:
-            if wn + 1 > limit:
-                continue
-            night_desc = "本周夜班 %d 个，替班后 %d 个（≤%d）" % (wn, wn + 1, limit)
-        else:
-            if wn > limit:
-                continue
-            night_desc = "本周夜班 %d 个（≤%d）" % (wn, limit)
-        reason = "当日已排休；%s；%s" % (level_desc, night_desc)
-        recommended.append({"person": p, "reason": reason, "weekly_nights": wn, "current_shift": cur})
-    return recommended
-
-
-def candidates_for_gap(gap):
-    """全部可手动指定人员（同类别、在岗、非请假本人），并标注是否在推荐名单及当日原班次。"""
-    if (gap.get("scope") or "月度") == "双周" and not _smart_gap_key(gap):
-        return biweek.candidates_for_gap(gap)
-    persons = db.get_persons()
-    orig = db.get_person(gap["person_id"])
-    rows = sch.get_month_rows(gap["month"])
-    lk = sch.rows_lookup(rows)
-    rec_ids = set(x["person"]["id"] for x in recommend_substitutes(gap))
+    rec_map = {x["person"]["id"]: x for x in detail.get("recommended") or []}
+    exc_map = {x["person"]["id"]: x for x in detail.get("excluded") or []}
     res = []
-    if orig is None:
-        return res
-    for p in persons:
+    for p in db.get_persons():
         if p["id"] == gap["person_id"] or p["status"] != "在岗" or p["category"] != orig["category"]:
             continue
-        r = lk.get((p["id"], gap["gap_date"]))
-        res.append({"person": p, "shift": r["shift"] if r else "休", "group_name": r["group_name"] if r else "",
-                    "recommended": p["id"] in rec_ids})
+        try:
+            ent = sch.unified_schedule_entry(p["id"], gap["gap_date"])
+            sh = ent.get("shift") or "休"
+            grp = ent.get("group_name") or p.get("group_name") or ""
+        except Exception:
+            sh = "休"; grp = p.get("group_name") or ""
+        ex = exc_map.get(p["id"])
+        rec = rec_map.get(p["id"])
+        res.append({"person": p, "shift": sh, "group_name": grp,
+                    "recommended": p["id"] in rec_map,
+                    "score": rec.get("score") if rec else None,
+                    "excluded_reasons": (ex.get("reasons") if ex else []),
+                    "excluded_reason": (ex.get("reason") if ex else "")})
     return res
 
 

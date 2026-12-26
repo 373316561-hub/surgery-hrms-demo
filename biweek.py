@@ -831,86 +831,21 @@ def _required_role(orig):
 
 
 def recommend_substitutes(gap, cfg=None):
-    if not is_valid_period_key((gap or {}).get("period_key") or ""):
+    """v0.60：统一委托 leave 的硬约束优先推荐（资格/可用性/夜班后休息/连续工作/周工时/夜班公平性综合排序）。"""
+    try:
+        import leave as _lv
+        return _lv.recommend_substitutes(gap, cfg)
+    except Exception:
         return []
-    if cfg is None:
-        cfg = rules.get_config()
-    persons = db.get_persons()
-    p_by_id = {p["id"]: p for p in persons}
-    orig = p_by_id.get(gap["person_id"])
-    if orig is None:
-        return []
-    rows = get_period_rows(gap["period_key"])
-    lk = rows_lookup(rows)
-    limit = int(cfg.get("substitute_weekly_night_limit", 3))
-    mode = cfg.get("substitute_level_mode", "N2+")
-    is_night_gap = gap["shift"] in ({"N"} | set(rules.NIGHT_STATES.get("医生") or set()) | {"一线", "二线"})
-    recommended = []
-    for p in persons:
-        if p["id"] == gap["person_id"] or p["status"] != "在岗":
-            continue
-        if p["category"] != orig["category"]:
-            continue
-        r = lk.get((p["id"], gap["gap_date"]))
-        cur = r["shift"] if r else None
-        if cur != "休":
-            continue
-        level_ok = True
-        level_desc = ""
-        if p["category"] == "护士":
-            if mode == "N2+":
-                level_ok = rules.level_rank(p.get("nurse_level")) >= 2
-                level_desc = "%s（≥N2）" % (p.get("nurse_level") or "")
-            else:
-                level_ok = rules.level_rank(p.get("nurse_level")) >= rules.level_rank(orig.get("nurse_level"))
-                level_desc = "%s（≥%s）" % (p.get("nurse_level") or "", orig.get("nurse_level") or "")
-        elif p["category"] == "医生":
-            if gap["shift"] in rules.DOCTOR_FIRST_LINE_SHIFTS or gap["shift"] == "一线":
-                level_ok = (p.get("title") or "") == "住院医师"
-                level_desc = "%s（住院医师）" % (p.get("title") or "")
-            elif gap["shift"] in rules.DOCTOR_SECOND_LINE_SHIFTS or gap["shift"] == "二线":
-                level_ok = rules.title_rank(p.get("title")) >= 2
-                if gap["shift"] == "急诊夜班·二线" and not rules.has_emergency_surgery_ability(p):
-                    level_ok = False
-                level_desc = "%s（主治及以上%s）" % (p.get("title"), "，具备急诊手术能力" if gap["shift"] == "急诊夜班·二线" else "")
-            else:
-                level_desc = p.get("title") or ""
-            if gap["shift"] == "一线" and p.get("needs_backup"):
-                level_ok = False
-        if not level_ok:
-            continue
-        wn = _weekly_night_count(p["id"], rows, gap["gap_date"], p["category"])
-        if is_night_gap:
-            if wn + 1 > limit:
-                continue
-            night_desc = "本周夜班 %d 个，替班后 %d 个（≤%d）" % (wn, wn + 1, limit)
-        else:
-            if wn > limit:
-                continue
-            night_desc = "本周夜班 %d 个（≤%d）" % (wn, limit)
-        reason = "当日已排休；%s；%s" % (level_desc, night_desc)
-        recommended.append({"person": p, "reason": reason, "weekly_nights": wn, "current_shift": cur})
-    return recommended
 
 
 def candidates_for_gap(gap):
-    if not is_valid_period_key((gap or {}).get("period_key") or ""):
+    """v0.60：统一委托 leave 候选列表（含是否推荐、综合分与排除原因）。"""
+    try:
+        import leave as _lv
+        return _lv.candidates_for_gap(gap)
+    except Exception:
         return []
-    persons = db.get_persons()
-    orig = db.get_person(gap["person_id"])
-    rows = get_period_rows(gap["period_key"])
-    lk = rows_lookup(rows)
-    rec_ids = set(x["person"]["id"] for x in recommend_substitutes(gap))
-    res = []
-    if orig is None:
-        return res
-    for p in persons:
-        if p["id"] == gap["person_id"] or p["status"] != "在岗" or p["category"] != orig["category"]:
-            continue
-        r = lk.get((p["id"], gap["gap_date"]))
-        res.append({"person": p, "shift": r["shift"] if r else "休", "group_name": r["group_name"] if r else "",
-                    "recommended": p["id"] in rec_ids})
-    return res
 
 
 def preview_substitution(gap, recipient_id):

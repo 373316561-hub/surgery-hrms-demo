@@ -2324,11 +2324,13 @@ def page_schedule():
         for i, v in enumerate(_vs):
             _cls = "card" + (" card-ok" if v.get("forced") else " card-danger")
             _tag = badge("已强制", "yellow") if v.get("forced") else badge("未处理", "red")
+            _vclass = v.get("class") or rules.rule_class(v.get("rule"))
+            _class_badge = badge("硬约束" if _vclass == rules.RULE_CLASS_HARD else _vclass, "red" if _vclass == rules.RULE_CLASS_HARD else "yellow")
             _extra = ('<div class="small-note">强制理由：%s（%s）</div>' % (esc(v.get("forced_reason") or ""), esc(v.get("forced_by") or ""))) if v.get("forced") else ""
             _cc1, _cc2 = st.columns([5.0, 1.35])
             with _cc1:
-                html('<div class="%s" style="border-left:4px solid %s;"><b>%s %s</b>　%s　%s<br/><span style="font-size:13px;">%s</span>%s</div>' % (
-                    _cls, ("#ffb347" if v.get("forced") else "#ff4d5e"), _tag, esc(v.get("rule_name") or ""), esc(v.get("person_name") or ""),
+                html('<div class="%s" style="border-left:4px solid %s;"><b>%s %s %s</b>　%s　%s<br/><span style="font-size:13px;">%s</span>%s</div>' % (
+                    _cls, ("#ffb347" if v.get("forced") else "#ff4d5e"), _class_badge, _tag, esc(v.get("rule_name") or ""), esc(v.get("person_name") or ""),
                     esc("、".join(rules.fmt_md(x) for x in (v.get("dates") or []))), esc(v.get("message") or ""), _extra))
             with _cc2:
                 _pid_v = v.get("person_id")
@@ -2336,8 +2338,12 @@ def page_schedule():
                 if _pid_v is not None:
                     st.button("点击定位", key="btn_ss_viol_loc_%d" % i, on_click=_ss_locate_cb,
                               args=(v.get("person_name") or "", _ds_v, _pid_v), use_container_width=True)
+        _softs = _val.get("soft_violations") or []
+        if _softs:
+            _soft_html = "<br/>".join("· %s" % esc(x.get("message") or "") for x in _softs[:8])
+            html('<div class="info-box"><b>软约束提醒 %d 项（不阻断发布，仅作提醒）：</b><br/>%s</div>' % (len(_softs), _soft_html))
         for j, n in enumerate(_ns):
-            html('<div class="warn-box"><b>教学冲突提示：</b>%s</div>' % esc(n.get("message") or ""))
+            html('<div class="warn-box"><b>提示项（不阻断发布）· 教学冲突提示：</b>%s</div>' % esc(n.get("message") or ""))
     else:
         html('<div class="info-box">完成第 1~3 步后生成轮班草稿；校验将自动标红 3 处预设违规并支持点击定位。</div>')
 
@@ -2436,14 +2442,63 @@ def page_schedule():
         html('<div class="info-box">请先完成第 3 步生成轮班草稿。</div>')
     elif status != "published":
         if _is_appr:
-            if st.button("发布正式排班（锁定并推送全员确认）", type="primary", key="btn_ss_publish"):
-                _pr = ssm.publish_month(month, op())
-                if _pr.get("ok"):
-                    set_flash("success", "已发布 %s 正式排班：已推送 %d 人确认；未处理违规 %d 处、已强制 %d 处。" % (
-                        month, _pr.get("persons", 0), _pr.get("unresolved", 0), _pr.get("forced", 0)))
-                else:
-                    set_flash("error", _pr.get("msg") or "发布失败")
-                st.rerun()
+            _pub_val = ssm.validate_month(month)
+            _pub_hard_unforced = [v for v in (_pub_val.get("violations") or []) if rules.is_hard_rule(v.get("rule")) and not v.get("forced")]
+            _pub_hard_forced = [v for v in (_pub_val.get("violations") or []) if rules.is_hard_rule(v.get("rule")) and v.get("forced")]
+            _pub_soft = _pub_val.get("soft_violations") or []
+            html('<div class="small-note">规则分类：<b>硬约束</b>（夜班后休息、连续夜班上限、周工时、N2+ 覆盖、N0 带教、手术/门诊互斥等）未处理不得直接发布；确需强制发布须逐项填写理由、记录操作人/时间/违规明细并二次确认；<b>软约束</b>与<b>提示项</b>不阻断正常发布。</div>')
+            if _pub_soft:
+                html('<div class="info-box"><b>软约束提醒 %d 项（不阻断发布）：</b>%s</div>' % (
+                    len(_pub_soft), "；".join(esc(x.get("message") or "") for x in _pub_soft[:6])))
+            if _pub_hard_unforced:
+                html('<div class="warn-box"><b>存在未处理硬违规 %d 项（禁止直接发布）：</b>请先在「第 4 步 人工调整」中逐项修正；如确需强制发布，必须逐项填写理由并二次确认（记录操作人、时间、违规明细）。<br/>%s</div>' % (
+                    len(_pub_hard_unforced),
+                    "<br/>".join("· [硬约束] %s %s：%s" % (
+                        esc(v.get("rule_name") or v.get("rule") or ""), esc(v.get("person_name") or ""), esc(v.get("message") or "")) for v in _pub_hard_unforced[:12])))
+                _pub_reasons = []
+                for _i, _v in enumerate(_pub_hard_unforced):
+                    _rv = st.text_input("第 %d 项硬违规强制发布理由（必填）：%s %s" % (
+                        _i + 1, _v.get("rule_name") or _v.get("rule") or "", _v.get("person_name") or ""),
+                        key="ss_pub_reason_%d" % _i,
+                        placeholder="请填写该项违规的强制发布理由（将逐项留痕：操作人/时间/违规明细/理由）")
+                    _pub_reasons.append(_rv)
+                _pub_confirm = st.checkbox("二次确认：我已逐项核对上述硬违规明细并填写理由，确认强制发布（记录操作人、时间、违规明细与逐项理由）",
+                                           key="ss_pub_confirm_force")
+                if st.button("强制发布正式排班（逐项理由 + 二次确认）", type="primary", key="btn_ss_publish_force"):
+                    _pr = ssm.force_publish_month(month, op(), _pub_reasons, confirm=bool(_pub_confirm))
+                    if _pr.get("ok"):
+                        set_flash("success", "已强制发布 %s 正式排班：硬违规 %d 项已逐项留痕理由并记录操作人/时间/违规明细；已推送 %d 人确认；软约束提醒 %d 项。" % (
+                            month, _pr.get("forced", 0), _pr.get("persons", 0), _pr.get("soft_count", 0)))
+                        clear_widget_state("ss_pub_confirm_force")
+                        for _i in range(len(_pub_hard_unforced)):
+                            clear_widget_state("ss_pub_reason_%d" % _i)
+                    else:
+                        set_flash("error", _pr.get("msg") or "强制发布失败")
+                    st.rerun()
+            elif _pub_hard_forced:
+                _fdet = "<br/>".join("· [硬约束·已强制] %s %s：%s（理由：%s；%s）" % (
+                    esc(v.get("rule_name") or ""), esc(v.get("person_name") or ""), esc(v.get("message") or ""),
+                    esc(v.get("forced_reason") or ""), esc(v.get("forced_by") or "")) for v in _pub_hard_forced[:12])
+                html('<div class="info-box"><b>已逐项强制留痕硬违规 %d 项：</b><br/>%s</div>' % (len(_pub_hard_forced), _fdet))
+                _conf_existing = st.checkbox("二次确认：我已核对上述已强制硬违规明细与理由，确认发布", key="ss_pub_confirm_forced")
+                if st.button("发布正式排班（锁定并推送全员确认）", type="primary", key="btn_ss_publish"):
+                    _pr = ssm.publish_month(month, op(), confirm_forced=bool(_conf_existing))
+                    if _pr.get("ok"):
+                        set_flash("success", "已发布 %s 正式排班：已推送 %d 人确认；未处理硬违规 0 处、已强制 %d 处；软约束提醒 %d 项。" % (
+                            month, _pr.get("persons", 0), _pr.get("forced", 0), _pr.get("soft_count", 0)))
+                        clear_widget_state("ss_pub_confirm_forced")
+                    else:
+                        set_flash("error", _pr.get("msg") or "发布失败")
+                    st.rerun()
+            else:
+                if st.button("发布正式排班（锁定并推送全员确认）", type="primary", key="btn_ss_publish"):
+                    _pr = ssm.publish_month(month, op())
+                    if _pr.get("ok"):
+                        set_flash("success", "已发布 %s 正式排班：已推送 %d 人确认；未处理硬违规 0 处、已强制 %d 处；软约束提醒 %d 项。" % (
+                            month, _pr.get("persons", 0), _pr.get("forced", 0), _pr.get("soft_count", 0)))
+                    else:
+                        set_flash("error", _pr.get("msg") or "发布失败")
+                    st.rerun()
         else:
             html('<div class="info-box">正式排班发布由科主任 / 护士长办理。</div>')
     else:
@@ -3051,14 +3106,22 @@ def _render_gap_card(gap, cfg, prefix="sub"):
              WD_CN[db.parse_date(gap["gap_date"]).weekday()],
              esc(gap["shift"]), esc(gap["group_name"]), badge("待替班", "yellow"),
              esc(gap["required_level"]), _gap_src_text(gap), esc(scope_txt)))
-    recs = leave.recommend_substitutes(gap, cfg)
-    cands = leave.candidates_for_gap(gap)
+    _detail = leave.get_substitute_recommendation(gap, cfg)
+    recs = _detail.get("recommended") or []
+    _excluded = _detail.get("excluded") or []
+    cands = leave.candidates_for_gap(gap, detail=_detail)
     if recs:
-        rec_html = "<br/>".join("· <b>%s</b>（%s）：%s" % (
-            esc(x["person"]["name"]), esc(x["person"].get("nurse_level") or x["person"]["title"]), esc(x["reason"])) for x in recs)
+        rec_html = "<br/>".join("· <b>%s</b>（%s，推荐分 %.1f）：%s" % (
+            esc(x["person"]["name"]), esc(x["person"].get("nurse_level") or x["person"]["title"]),
+            float(x.get("score") or 0), esc(x["reason"])) for x in recs)
         html('<div class="ok-box"><b>系统推荐替班人选（%d 人，均为建议）：</b><br/>%s</div>' % (len(recs), rec_html))
     else:
-        html('<div class="info-box">暂无同时满足推荐条件的人员，请使用「忽略推荐，手动指定」从全部同类别在岗人员中选择。</div>')
+        html('<div class="warn-box"><b>无合规推荐人选：</b>%s</div>' % esc(_detail.get("message") or "暂无同时满足推荐条件的人员，请使用「忽略推荐，手动指定」从全部同类别在岗人员中选择。"))
+    if _excluded:
+        _exc_html = "<br/>".join("· <b>%s</b>：%s" % (
+            esc(x["person"]["name"]), esc(x.get("reason") or "；".join(x.get("reasons") or []))) for x in _excluded[:12])
+        html('<div class="info-box"><b>未列入优先推荐（排除原因，%d 人）：</b><br/>%s%s</div>' % (
+            len(_excluded), _exc_html, ("<br/>· 其余 %d 人略（同上硬约束/资质/可用性排除）" % (len(_excluded) - 12)) if len(_excluded) > 12 else ""))
     mode_opts = ["采纳推荐", "忽略推荐，手动指定"] if recs else ["忽略推荐，手动指定"]
     if ss.get(k_mode) not in mode_opts:
         ss[k_mode] = mode_opts[0]

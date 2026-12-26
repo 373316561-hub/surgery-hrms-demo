@@ -1717,7 +1717,9 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
     notices = []
 
     def add(rule, rule_name, pid, name, dates_, message, cell_keys=None):
-        v = {"rule": rule, "rule_name": rule_name, "person_id": pid, "person_name": name,
+        v = {"rule": rule, "rule_name": rule_name, "class": rules.rule_class(rule),
+             "signature": "%s|%s|%s" % (rule, int(pid or 0), ",".join(sorted(dates_ or []))),
+             "person_id": pid, "person_name": name,
              "dates": dates_, "date": dates_[0] if dates_ else "", "message": message,
              "cell_keys": cell_keys or ([(pid, d) for d in dates_] if pid else ())}
         v["forced"] = _violation_forced(v, forced)
@@ -2021,14 +2023,43 @@ def validate_cells(month, cells, persons=None, avail=None, cfg=None, forced=None
                     "message": "%s %s 下午有手术安排，与「%s」互斥（教学冲突提示，请人工确认）" % (
                         rules.fmt_range(list(act_dates)), grp, act.get("name") or "教学"),
                 })
+    # K. 软约束：夜班公平性提醒（不阻断发布；仅提示）
+    soft_violations = []
+    if cfg.get("night_balance_enabled", True):
+        for p in persons:
+            if p.get("status") != "在岗" or p.get("category") not in ("护士", "医生"):
+                continue
+            if _is_total_resident(p):
+                continue
+            wk = {}
+            for ds in dates:
+                if _is_night_cell(p, eff.get((p["id"], ds))):
+                    ws = _week_start(db.parse_date(ds)).isoformat()
+                    wk.setdefault(ws, []).append(ds)
+            for ws, dlist in sorted(wk.items()):
+                if len(dlist) > 2:
+                    wend = (db.parse_date(ws) + timedelta(days=6)).isoformat()
+                    label = "大夜" if p["category"] == "护士" else "夜班"
+                    soft_violations.append({
+                        "rule": "night_balance", "rule_name": "夜班公平性提醒（软约束）",
+                        "class": rules.RULE_CLASS_SOFT, "person_id": p["id"], "person_name": p["name"],
+                        "dates": sorted(dlist), "date": dlist[0],
+                        "message": "%s %s–%s 周%s %d 个，高于均衡建议（≤2 个）；软约束提醒，不阻断发布" % (
+                            p["name"], rules.fmt_md(ws), rules.fmt_md(wend), label, len(dlist)),
+                        "forced": False, "cell_keys": [(p["id"], x) for x in dlist],
+                    })
     # 去重提示（合并重复）
     uniq = []
     seen_n = set()
     for n in notices:
         key = (n.get("type"), n.get("activity"), n.get("group_name"), n.get("message"))
         if key not in seen_n:
-            seen_n.add(key); uniq.append(n)
-    return {"violations": violations, "notices": uniq}
+            seen_n.add(key)
+            n = dict(n)
+            n["class"] = rules.rule_class(n.get("type")) if n.get("type") == "teaching_mutex" else rules.RULE_CLASS_INFO
+            uniq.append(n)
+    return {"violations": violations, "soft_violations": soft_violations, "notices": uniq,
+            "classification": rules.get_rule_classification()}
 
 
 def validate_month(month, cells=None, cfg=None):
@@ -2043,6 +2074,20 @@ def get_violations(month):
 
 def get_teaching_notices(month):
     return validate_month(month).get("notices") or []
+
+
+def get_soft_violations(month):
+    return validate_month(month).get("soft_violations") or []
+
+
+def get_rule_classification():
+    """统一规则分类表（硬约束 / 软约束 / 提示项）。"""
+    return rules.get_rule_classification()
+
+
+def get_hard_violations(month, only_unforced=True):
+    vs = validate_month(month)["violations"]
+    return [v for v in vs if rules.is_hard_rule(v.get("rule")) and ((not v.get("forced")) if only_unforced else True)]
 
 
 # ---------------------------------------------------------------------------
@@ -2585,7 +2630,33 @@ def _required_level(person, shift):
 # ---------------------------------------------------------------------------
 # 第 5 步：发布 / 全体确认追踪 / 一键提醒
 # ---------------------------------------------------------------------------
-def publish_month(month, operator):
+def _violation_brief(v):
+    return "%s｜%s｜%s｜%s" % (
+        v.get("rule") or "", v.get("rule_name") or "", v.get("person_name") or "—",
+        "、".join(rules.fmt_md(x) for x in (v.get("dates") or [])) or (v.get("date") or "—"))
+
+
+def _publish_msg_for_block(hard_unforced, hard_forced=()):
+    n0 = [v for v in hard_unforced if v.get("rule") == "n0_night_needs_n2"]
+    lines = ["[%s] %s：%s" % (rules.rule_class(v.get("rule")), v.get("rule_name") or v.get("rule"),
+                             v.get("message") or "") for v in hard_unforced]
+    if n0:
+        names = "、".join(sorted(set(v.get("person_name") or "" for v in n0)))
+        bad_dates = sorted(set(d for v in n0 for d in (v.get("dates") or [])))
+        head = "存在未修正的护士能级违规：%s 单独大夜无同组 N2+ 带教（%s）；" % (
+            names or "N0 护士", "、".join(rules.fmt_md(x) for x in bad_dates[:8]))
+    else:
+        head = ""
+    msg = "%s存在未处理硬违规 %d 项：%s；修正前不可发布。如确需强制发布，必须逐项填写理由、记录操作人/时间/违规明细并二次确认。" % (
+        head, len(hard_unforced), "；".join(lines[:8]) + ("…" if len(lines) > 8 else ""))
+    return msg
+
+
+def publish_month(month, operator, confirm_forced=False):
+    """发布正式排班（智能双周/月度）：所有硬违规必须修正后才能发布。
+    - 存在未处理硬违规：直接拒绝（blocking 返回全部硬违规），不得绕过；
+    - 已逐项强制留痕的硬违规（如人工强制排班/调班，已记录理由/操作人/时间）：须 confirm_forced=True 二次确认后发布；
+    - 软约束、提示项不阻断正常发布。"""
     if operator not in APPROVERS:
         return {"ok": False, "msg": "发布正式排班由科主任 / 护士长办理。"}
     if not int(get_flow_state(month).get("duty_generated") or 0):
@@ -2595,19 +2666,21 @@ def publish_month(month, operator):
     now = db.now_str()
     val = validate_month(month)
     vs = val["violations"]
-    # v0.56 能级规则硬约束：徐丽丽（N0）大夜须同组 N2+ 带教，修正前不可发布
-    nurse_block = [v for v in vs if v.get("rule") == "n0_night_needs_n2"]
-    if nurse_block:
-        names = "、".join(sorted(set(v.get("person_name") or "" for v in nurse_block)))
-        bad_dates = []
-        for v in nurse_block:
-            bad_dates.extend(v.get("dates") or [])
-        return {"ok": False, "blocking": nurse_block,
-                "msg": "存在未修正的护士能级违规：%s 单独大夜无同组 N2+ 带教（%s）；修正前不可发布。" % (
-                    names or "N0 护士", "、".join(rules.fmt_md(x) for x in sorted(set(bad_dates))[:8]))}
-    unforced = [v for v in vs if not v.get("forced")]
-    forced = [v for v in vs if v.get("forced")]
+    soft = val.get("soft_violations") or []
+    hard_unforced = [v for v in vs if rules.is_hard_rule(v.get("rule")) and not v.get("forced")]
+    hard_forced = [v for v in vs if rules.is_hard_rule(v.get("rule")) and v.get("forced")]
+    if hard_unforced:
+        return {"ok": False, "blocking": hard_unforced, "hard_unforced": len(hard_unforced),
+                "forced": len(hard_forced), "soft_violations": soft,
+                "msg": _publish_msg_for_block(hard_unforced, hard_forced)}
+    if hard_forced and not confirm_forced:
+        return {"ok": False, "blocking": hard_forced, "need_confirm_forced": True,
+                "hard_unforced": 0, "forced": len(hard_forced), "soft_violations": soft,
+                "msg": "存在已逐项强制留痕的硬违规 %d 项，发布前须二次确认（请核对违规明细与强制理由后确认发布）。" % len(hard_forced)}
     persons = _in_pool_persons()
+    forced_detail = "；".join("[%s]%s：%s（理由：%s，操作人：%s，时间：%s）" % (
+        v.get("rule"), v.get("rule_name") or "", v.get("message") or "",
+        v.get("forced_reason") or "", v.get("forced_by") or "", now) for v in hard_forced)
     with db.db() as conn:
         conn.execute("INSERT OR REPLACE INTO schedules_months (month, status, created_at, created_by, published_at, published_by) VALUES (?,?,?,?,?,?)",
                      (month, "published", now, operator, now, operator))
@@ -2615,11 +2688,134 @@ def publish_month(month, operator):
         for p in persons:
             conn.execute("INSERT INTO schedule_confirmations (month, person_id, status, note, updated_at) VALUES (?,?,?,?,?)",
                          (month, p["id"], "待确认", "", now))
+        db.add_log(operator, "排班", "发布正式排班（智能排班）", target="%s 智能排班" % month,
+                   old_value="草稿", new_value="已发布·正式",
+                   detail="发布时未处理硬违规 0 处；已逐项强制留痕硬违规 %d 处；软约束提醒 %d 项（不阻断发布）；已推送 %d 人确认%s" % (
+                       len(hard_forced), len(soft), len(persons),
+                       ("；强制明细：" + forced_detail) if forced_detail else ""), conn=conn)
     _set_flow(month, step=5)
-    db.add_log(operator, "排班", "发布正式排班（智能排班）", target="%s 智能排班" % month,
-               old_value="草稿", new_value="已发布·正式",
-               detail="发布时未处理违规 %d 处，已强制保留 %d 处；已推送 %d 人确认" % (len(unforced), len(forced), len(persons)))
-    return {"ok": True, "persons": len(persons), "unresolved": len(unforced), "forced": len(forced)}
+    return {"ok": True, "persons": len(persons), "unresolved": 0, "forced": len(hard_forced),
+            "hard_unforced": 0, "soft_violations": soft,
+            "soft_count": len(soft), "classification": rules.get_rule_classification()}
+
+
+def force_publish_month(month, operator, reasons=None, confirm=False):
+    """强制发布正式排班：仅针对未处理硬违规；必须逐项填写理由、二次确认，并记录操作人、时间、违规明细与逐项理由。
+    软约束/提示项不进入强制清单，也不阻断发布。"""
+    if operator not in APPROVERS:
+        return {"ok": False, "msg": "发布正式排班由科主任 / 护士长办理。"}
+    if not int(get_flow_state(month).get("duty_generated") or 0):
+        return {"ok": False, "msg": "请先完成第 3 步：轮班生成。"}
+    if get_schedule_status(month) == "published":
+        return {"ok": False, "msg": "该月排班已经发布，无需重复发布。"}
+    val = validate_month(month)
+    vs = val["violations"]
+    soft = val.get("soft_violations") or []
+    hard_unforced = [v for v in vs if rules.is_hard_rule(v.get("rule")) and not v.get("forced")]
+    if not hard_unforced:
+        return {"ok": False, "msg": "当前无未处理硬违规，无需强制发布；请使用普通发布。", "hard_unforced": 0}
+    reason_list = []
+    if isinstance(reasons, dict):
+        for i, v in enumerate(hard_unforced):
+            r = reasons.get(v.get("signature"))
+            if r is None:
+                r = reasons.get(str(i))
+            if r is None:
+                r = reasons.get(i)
+            reason_list.append((r or "").strip())
+    elif isinstance(reasons, (list, tuple)):
+        for i, v in enumerate(hard_unforced):
+            reason_list.append((str(reasons[i]) if i < len(reasons) and reasons[i] is not None else "").strip())
+    else:
+        reason_list = [""] * len(hard_unforced)
+    missing = []
+    for i, v in enumerate(hard_unforced):
+        if not reason_list[i]:
+            missing.append({"index": i + 1, "rule": v.get("rule"), "rule_name": v.get("rule_name"),
+                            "person_name": v.get("person_name"), "dates": v.get("dates") or [],
+                            "message": v.get("message") or ""})
+    if missing:
+        return {"ok": False, "blocking": hard_unforced, "missing": missing,
+                "msg": "强制发布必须逐项填写理由：共 %d 项未处理硬违规，缺少 %d 项理由（%s）。" % (
+                    len(hard_unforced), len(missing),
+                    "；".join("第%d项 %s %s" % (m["index"], m["rule_name"] or m["rule"], m["person_name"] or "") for m in missing[:6]))}
+    if not confirm:
+        return {"ok": False, "blocking": hard_unforced, "need_confirm": True,
+                "msg": "强制发布必须二次确认：请核对 %d 项硬违规明细与逐项理由后勾选确认。" % len(hard_unforced)}
+    now = db.now_str()
+    existing_forced = _forced_keys(month)
+    merged = dict(existing_forced)
+    new_rows = []
+    detail_parts = []
+    for i, v in enumerate(hard_unforced):
+        rule = v.get("rule") or ""
+        pid0 = int(v.get("person_id") or 0)
+        dlist = v.get("dates") or ([v.get("date")] if v.get("date") else [""])
+        reason_i = reason_list[i]
+        detail_parts.append("第%d项 [%s] %s｜%s｜%s｜%s｜违规明细：%s｜理由：%s" % (
+            i + 1, rules.rule_class(rule), rule, v.get("rule_name") or "", v.get("person_name") or "—",
+            "、".join(rules.fmt_md(x) for x in dlist) if dlist and dlist[0] else "—",
+            v.get("message") or "", reason_i))
+        for d in dlist:
+            key = (rule, pid0, d)
+            rec = {"reason": reason_i, "operator": operator, "created_at": now}
+            if key not in existing_forced:
+                new_rows.append({"rule": rule, "person_id": pid0, "work_date": d, "reason": reason_i,
+                                 "operator": operator, "created_at": now})
+            merged[key] = rec
+    # 发布前校验：将所有逐项强制记录纳入后，必须不存在无强制留痕的未处理硬违规
+    cells = _load_cells(month)
+    post = validate_cells(month, cells, forced=merged)
+    leftover = [v for v in post["violations"] if rules.is_hard_rule(v.get("rule")) and not v.get("forced")]
+    if leftover:
+        return {"ok": False, "blocking": leftover,
+                "msg": "强制发布校验失败：仍有 %d 项硬违规未形成强制留痕，发布已取消。" % len(leftover)}
+    persons = _in_pool_persons()
+    detail_txt = "强制发布操作人：%s；时间：%s；未处理硬违规 %d 项已逐项填写理由并二次确认；软约束提醒 %d 项（不阻断发布）。" % (
+        operator, now, len(hard_unforced), len(soft))
+    try:
+        with db.db() as conn:
+            for row in new_rows:
+                conn.execute(
+                    "INSERT INTO ss_forced_rules (month, rule, person_id, work_date, reason, operator, created_at) VALUES (?,?,?,?,?,?,?)",
+                    (month, row["rule"], row["person_id"], row["work_date"], row["reason"], row["operator"], row["created_at"]))
+            conn.execute("INSERT OR REPLACE INTO schedules_months (month, status, created_at, created_by, published_at, published_by) VALUES (?,?,?,?,?,?)",
+                         (month, "published", now, operator, now, operator))
+            conn.execute("DELETE FROM schedule_confirmations WHERE month=?", (month,))
+            for p in persons:
+                conn.execute("INSERT INTO schedule_confirmations (month, person_id, status, note, updated_at) VALUES (?,?,?,?,?)",
+                             (month, p["id"], "待确认", "", now))
+            db.add_log(operator, "排班", "强制发布正式排班（智能排班）", target="%s 智能排班" % month,
+                       old_value="草稿（未处理硬违规 %d 项）" % len(hard_unforced), new_value="已发布·正式（强制发布）",
+                       forced=1, reason="逐项理由见明细",
+                       detail=detail_txt + "\n" + "\n".join(detail_parts), conn=conn)
+    except Exception as e:
+        try:
+            db.add_log(operator, "排班", "强制发布正式排班失败（智能排班）", target="%s 智能排班" % month,
+                       new_value="失败（已回滚）", detail=str(e))
+        except Exception:
+            pass
+        return {"ok": False, "msg": "强制发布失败，排班未变更：%s" % e}
+    _set_flow(month, step=5)
+    # 发布后复核：确认无未强制留痕硬违规
+    final = validate_month(month)
+    final_unforced = [v for v in final["violations"] if rules.is_hard_rule(v.get("rule")) and not v.get("forced")]
+    if final_unforced:
+        # 极端保护：回退为草稿，不留未强制硬违规的已发布状态
+        with db.db() as conn:
+            conn.execute("UPDATE schedules_months SET status='draft', published_at='', published_by='' WHERE month=?", (month,))
+            conn.execute("DELETE FROM schedule_confirmations WHERE month=?", (month,))
+            db.add_log(operator, "排班", "强制发布后复核失败（回退草稿）", target="%s 智能排班" % month,
+                       new_value="已回退为草稿", detail="发布后仍存在未强制留痕硬违规 %d 项" % len(final_unforced), conn=conn)
+        return {"ok": False, "blocking": final_unforced, "msg": "发布后复核发现仍有未强制留痕硬违规，已回退为草稿。"}
+    return {"ok": True, "persons": len(persons), "unresolved": 0, "forced": len(hard_unforced),
+            "forced_rules": len(new_rows), "soft_count": len(soft), "soft_violations": soft,
+            "forced_items": [{"index": i + 1, "rule": v.get("rule"), "rule_name": v.get("rule_name"),
+                              "person_name": v.get("person_name"), "dates": v.get("dates") or [],
+                              "message": v.get("message") or "", "reason": reason_list[i]}
+                             for i, v in enumerate(hard_unforced)],
+            "operator": operator, "published_at": now,
+            "classification": rules.get_rule_classification()}
 
 
 def get_confirmations(month):
