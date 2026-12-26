@@ -25,17 +25,56 @@ CYCLE_PATTERNS = {
 }
 
 # 医生按星期（周一..周日）固定模板
+# v0.63：医生组每天均有一线、急诊班；高年资二线（独立周排班行，见 legacy_second_line_for_date）。
+# 每日覆盖：周一 赵子豪一线/马晓东急诊；周二 赵子豪一线/刘慧敏急诊/陈志远二线；周三 孙晓萌一线/赵子豪急诊；
+# 周四 孙晓萌一线/宋佳音急诊/陈志远夜班二线；周五 马晓东一线/郑凯文急诊；周六 赵子豪一线/陈志远急诊+刘慧敏/宋佳音/孙晓萌手术；
+# 周日 马晓东一线/孙晓萌+宋佳音急诊+郑凯文/赵子豪手术。所有夜班次日休、周工时≤48h、夜班连续≤2。
 DOCTOR_PATTERNS = {
     # v0.48：周六/周日医护正常上班值班并安排手术（医疗一组周一/三/五/日手术，医疗二组周二/四/六手术）
-    "陈志远": ["门诊日", "病房白班·二线", "门诊日", "休", "休", "休", "休"],
-    "郑凯文": ["手术日", "门诊日", "手术日", "休", "手术日", "病房白班·二线", "手术日"],
-    "赵子豪": ["手术日", "病房白班·一线", "手术日", "休", "手术日", "病房白班·一线", "手术日"],
-    "刘慧敏": ["门诊日", "手术日", "休", "手术日", "门诊日", "手术日", "休"],
-    "宋佳音": ["休", "手术日", "门诊日", "病房夜班·二线", "休", "手术日", "急诊夜班·二线"],
-    "孙晓萌": ["休", "手术日", "休", "病房夜班·一线", "休", "手术日", "急诊夜班·一线"],
-    # v0.55 原医助组长转岗医师：排在医生序列；周一门诊、其余工作日/周六手术跟台、周日休息（出门诊日不上手术跟台）
-    "马晓东": ["门诊日", "跟台", "跟台", "跟台", "跟台", "跟台", "休"],
+    # v0.63：每日覆盖校验见 v63 测试；所有夜班次日休、连续夜班≤1、周工时≤48h
+    "陈志远": ["门诊日", "病房白班·二线", "门诊日", "病房夜班·二线", "休", "急诊夜班·二线", "休"],
+    "郑凯文": ["手术日", "门诊日", "急诊夜班·二线", "休", "急诊夜班·二线", "休", "手术日"],
+    "赵子豪": ["病房白班·一线", "病房白班·一线", "手术日", "休", "病房白班·一线", "病房白班·一线", "手术日"],
+    "刘慧敏": ["急诊夜班·二线", "休", "休", "手术日", "门诊日", "手术日", "休"],
+    "宋佳音": ["休", "急诊夜班·二线", "休", "急诊夜班·二线", "休", "手术日", "急诊夜班·二线"],
+    "孙晓萌": ["休", "手术日", "病房白班·一线", "病房夜班·一线", "休", "手术日", "急诊夜班·一线"],
+    # v0.55 原医助组长转岗医师：排在医生序列；周一门诊、周二至周五手术跟台、周六休、周日补一线（周工时 48h）
+    "马晓东": ["门诊日", "跟台", "跟台", "跟台", "跟台", "休", "病房白班·一线"],
 }
+
+# v0.63：旧版月度/双周排班的二线听班周排班（高年资医生：副主任医师及以上，一人一周，周一至周日同一人，24h 听班）
+# 独立于个人行展示，不妨碍本人门诊/手术固定班；日期轮转与智能排班一致按自然周切换。
+LEGACY_SECOND_LINE_MIN_RANK = 3
+
+
+def legacy_second_line_people(persons=None):
+    """高年资二线医生：在岗、医生、职称为副主任医师及以上，副主任医师优先，同职称按工号。"""
+    persons = persons if persons is not None else db.get_persons()
+    elig = [p for p in persons if p.get("category") == "医生" and p.get("status") == "在岗"
+            and rules.title_rank(p.get("title") or "") >= LEGACY_SECOND_LINE_MIN_RANK]
+    return sorted(elig, key=lambda p: (abs(rules.title_rank(p.get("title") or "") - LEGACY_SECOND_LINE_MIN_RANK), p["id"]))
+
+
+def legacy_second_line_for_date(ds, persons=None):
+    """返回某日高年资二线值班医生（按自然周轮换：一人一周，周一至周日同一人；独立听班，不占个人行）。"""
+    people = legacy_second_line_people(persons)
+    if not people:
+        return None
+    d = db.parse_date(ds)
+    monday = d - timedelta(days=d.weekday())
+    idx = (monday - date(2024, 1, 1)).days // 7
+    return people[idx % len(people)]
+
+
+def legacy_second_line_map(dates, persons=None):
+    """日期 -> 高年资二线值班医生（dict），用于旧版月度/已审核总排班独立二线行展示。"""
+    persons = persons if persons is not None else db.get_persons()
+    out = {}
+    for ds in dates:
+        p = legacy_second_line_for_date(ds, persons)
+        if p is not None:
+            out[ds] = p
+    return out
 
 # 3 处预设违规的固定注入位置（独立于月份长度和起始星期）
 PRESET_YANGLIU_DAYS = (17, 18, 19)     # 杨柳连续 N 班 3 个（第 17 日基线为 A，改为 N；第 20 日基线为休）
@@ -130,7 +169,8 @@ def inject_preset_violations(month, persons, rows):
             if dt.weekday() not in DOCTOR_SURGERY_WEEKDAYS:
                 continue
             r = _get_row(rows, p["id"], dt.isoformat())
-            if r is not None:
+            # v0.63：仅在实际手术日注入冲突，避免把周五急诊二线改为冲突导致当日急诊空缺
+            if r is not None and r["shift"] == "手术日":
                 r["shift"] = rules.CONFLICT_SHIFT
                 notes.append("③ 郑凯文 %s（一组手术日）同时排手术日与门诊日（违反手术/门诊互斥）" % rules.fmt_md(dt.isoformat()))
                 break

@@ -1249,10 +1249,30 @@ def schedule_table_html(month, persons, rows, vs, gap_map, dates=None):
         if v["person_id"] is not None:
             for ds in v["dates"]:
                 viol_cells[(v["person_id"], ds)] = v
+    # v0.63：旧版月度/已审核总排班同样展示高年资二线周排班（独立行、听班，不占个人行、不妨碍本人门诊/手术）
+    _sl_map = sch.legacy_second_line_map(dates, persons)
+    _sl_cells = []
+    for ds in dates:
+        _slp = _sl_map.get(ds)
+        if _slp:
+            _d = db.parse_date(ds)
+            _t = "%s %s 二线班（高年资轮周·听班）：%s %s（不妨碍本人门诊/手术固定班）" % (
+                rules.fmt_md(ds), WD_CN[_d.weekday()], _slp.get("name") or "", _slp.get("title") or "")
+            _sl_cells.append('<td class="cell cell-secondline" title="%s">二线<br><span style="font-size:10px;color:var(--muted);">%s</span></td>' % (
+                esc(_t), esc(_slp.get("name") or "")))
+        else:
+            _sl_cells.append('<td class="cell cell-rest">—</td>')
+    _sl_row = ('<tr class="legacy-second-line-row"><td class="namecol"><b>二线班</b> <span style="color:var(--muted);">高年资轮周</span>　'
+               '<span style="color:var(--muted);font-size:10px;">副主任医师及以上 · 听班 · 不占个人行</span></td>'
+               + "".join(_sl_cells) + '</tr>')
     head1 = '<tr><th class="namecol">人员</th>' + "".join('<th>%d</th>' % int(ds[-2:]) for ds in dates) + '</tr>'
     head2 = '<tr><th class="namecol">星期</th>' + "".join('<th>%s</th>' % WD_CN[db.parse_date(ds).weekday()][1] for ds in dates) + '</tr>'
     body = []
-    for p in persons:
+    _doc_idx = [i for i, pp in enumerate(persons) if pp.get("category") == "医生"]
+    _sl_insert_at = (max(_doc_idx) + 1) if _doc_idx else len(persons)
+    for _pi, p in enumerate(persons):
+        if _pi == _sl_insert_at:
+            body.append(_sl_row)
         lv = (" " + p["nurse_level"]) if p.get("nurse_level") else ""
         home_group = p.get("group_name") or ""
         name_td = ('<td class="namecol"><b>%s</b> <span style="color:var(--muted);">%s</span>　<span style="color:var(--muted);font-size:10px;">%s%s · %s</span></td>' % (
@@ -1338,6 +1358,8 @@ def schedule_table_html(month, persons, rows, vs, gap_map, dates=None):
                 title += "｜待替班缺口，需补能级：" + (g.get("required_level") or "")
             cells.append('<td class="cell %s" title="%s">%s%s</td>' % (cls, esc(title), text, tag))
         body.append('<tr>' + name_td + "".join(cells) + '</tr>')
+    if _sl_insert_at >= len(persons):
+        body.append(_sl_row)
     return '<div class="sched-wrap"><table class="sched">' + head1 + head2 + "".join(body) + '</table></div>'
 
 
@@ -6882,7 +6904,7 @@ def show_help_dialog():
          '<li><b>发布后闭环</b>：请假批准 / 临时公务外出自动检测已排班次并生成待替班缺口 → 推荐或指定替班人 → 预演校验确认后自动更新排班；支持双人调班互换；支援派出自动退出排班池。</li>'
          '</ul></div>')
     html('<div class="help-card"><div class="help-h">二、班种与排班规则</div><ul class="help-list">'
-         '<li><b>医生</b>：医生组每天均有一线、二线、急诊班；总住院固定段（周一至五「一线」+ 周日至四「夜班」、周六休）；其余医生轮值一线/夜班/急诊（周六、周日及总住院不可用日期自动补一名轮值一线）；<b>二线</b>由副主任医师及以上按周连续值班（每周 1 人、24 小时听班，独立行显示姓名）；二线班一般为听班，不妨碍本人门诊和手术班（本人门诊/手术固定班照常显示）；<b>手术跟台</b>仅医师马晓东（有手术日「跟班」，出门诊日保留门诊不排跟台）；病房护士不排手术班（配台属手术室护理单元）。</li>'
+         '<li><b>医生</b>：医生组每天均有一线、二线、急诊班；总住院固定段（周一至五「一线」+ 周日至四「夜班」、周六休）；其余医生轮值一线/夜班/急诊（周六、周日及总住院不可用日期自动补一名轮值一线）；<b>二线</b>由副主任医师及以上按周连续值班（每周 1 人、24 小时听班，独立行显示姓名）；二线班一般为听班，不妨碍本人门诊和手术班（本人门诊/手术固定班照常显示）；旧版月度/双周排班同样每天安排一线、急诊班，并展示高年资二线班独立行（按周轮值同一人）；<b>手术跟台</b>仅医师马晓东（有手术日「跟班」，出门诊日保留门诊不排跟台）；病房护士不排手术班（配台属手术室护理单元）。</li>'
          '<li><b>护士 5 个班种</b>：早班（A 08:00–16:00）、小夜（P 16:00–24:00）、大夜（N 24:00–次日 08:00）、<b>治疗班</b>（白班性质：上午集中完成输液、换药、拔管等治疗性操作，<b>不顶 APN 班</b>；在个人行排，每日 1–2 人可调）、<b>备班</b>（听班，仅护士、不叫二线班：在家待命，科室突发人力不足时呼叫返岗；独立灰绿行「备班」每格显示姓名，不占个人行，每日 1–3 人可调、默认 1 人）。</li>'
          '<li><b>硬规则</b>：治疗班不与早班/小夜/大夜同日；备班人员当日不得同时排 APN 三班；每护理组每日 A/P/N/T 合计至少 1 名 N2 及以上在岗；徐丽丽（N0）大夜须同组 N2+ 同班带教（未修正时标红且不可发布）；大小夜班后强制休 24 小时；连续大夜上限 2 个；周工时上限 50 小时。</li>'
          '<li><b>预设演示违规（3 处）</b>：杨柳 17–19 日连续大夜 3 个；徐丽丽（N0）9 日单独大夜；郑凯文手术日与固定门诊冲突。可在第 4 步修正或填写理由强制保留。</li>'
