@@ -1053,7 +1053,11 @@ def _doctor_base_codes_for_date(month, pid, d, persons_by_id, clinic_keys, surge
 
 
 def _assign_doctors_rotation(month, cells, persons, avail, cfg, clinic_keys, surgery_keys, assignments=None):
-    """约束回溯分配：每日急诊；周五/周六夜班；周六一线。返回 assignments 或 None（从 assignments 可恢复）。"""
+    """约束回溯分配：医生组每天均有一线、二线（独立周排班）、急诊班；夜班按现行规则保留。
+    - 一线：若当日固定班（总住院周一至周五）或已有人排一线，则不重复；否则追加一名轮值一线
+      （覆盖周六、周日，以及总住院休假/不可用导致无固定一线的日期）；
+    - 二线：由生成第 1 步写入的按周轮值表提供（每日均有二线，一人一周）；
+    - 急诊：每日轮转一名。返回 assignments 或 None（从 assignments 可恢复）。"""
     dates = month_dates(month)
     dateset = {d.isoformat() for d in dates}
     p_by_id = _p_by_id(persons)
@@ -1102,7 +1106,7 @@ def _assign_doctors_rotation(month, cells, persons, avail, cfg, clinic_keys, sur
     sun_needs = bool(cfg.get("sun_needs_second_line", True))
     sun_id = next((p["id"] for p in doctors if p.get("needs_backup")), None)
 
-    # 每天角色列表
+    # 每天角色列表（v0.62：每天必须有一线、二线、急诊班；二线由 ss_second_line 按周轮值覆盖全天）
     day_roles = []
     for d in dates:
         wd = d.weekday()
@@ -1112,6 +1116,20 @@ def _assign_doctors_rotation(month, cells, persons, avail, cfg, clinic_keys, sur
             roles = ["夜班", "急诊"]
         else:
             roles = ["急诊"]
+        # 检查当日是否已有可用的一线（总住院固定段或其他固定班/已排班）；没有则增加轮值一线
+        ds0 = d.isoformat()
+        has_first = False
+        for p in persons:
+            if p.get("category") != "医生" or p.get("status") != "在岗":
+                continue
+            if (p["id"], ds0) in avail:
+                continue
+            c0 = cells.get((p["id"], ds0)) or {}
+            if C_FIRST in (c0.get("am"), c0.get("pm")):
+                has_first = True
+                break
+        if (not has_first) and ("一线" not in roles):
+            roles = ["一线"] + roles
         day_roles.append((d, roles))
 
     # 任务排序：按候选少的先？按日期顺序，保证次日休可传递；先周末/周五约束处理可能更好，但顺序回溯可回退
