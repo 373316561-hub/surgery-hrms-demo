@@ -1356,14 +1356,18 @@ def page_preplan():
         for _m in sch.list_months():
             if biweek.is_valid_period_key(_m.get("month") or ""):
                 _pkeys.add(_m["month"])
+        for _g in leave.list_gaps(status="待替班"):
+            _gpk = _g.get("period_key") or _g.get("month") or ""
+            if biweek.is_valid_period_key(_gpk):
+                _pkeys.add(_gpk)
     except Exception:
         pass
     labels = []
     label_to_key = {}
     for _pk in sorted(_pkeys):
         _st = ssm.get_schedule_status(_pk)
-        _sl = "已发布" if _st == "published" else ("已有草稿" if _st == "draft" else "待生成")
-        lb = "%s ~ %s（%s）" % (_pk, (db.parse_date(_pk) + timedelta(days=13)).isoformat(), _sl)
+        _sl = "已发布" if _st == "published" else ("草稿" if _st == "draft" else "待生成")
+        lb = "%s（%s）" % (ssm.period_range(_pk), _sl)
         labels.append(lb)
         label_to_key[lb] = _pk
     _dk = ssm.default_period()
@@ -2041,26 +2045,57 @@ def _ss_card_cb(ckey):
 def page_schedule():
     st.title("智能排班")
     show_flash()
-    # 周期选择（双周 14 天，周一至周日）
-    _periods = ssm.list_period_options(2)
+    # 周期选择（双周 14 天，周一至周日；包含所有待处理缺口所在周期：历史/当前/未来）
+    _periods_set = set(ssm.list_period_options(2))
+    try:
+        for _g in leave.list_gaps(status="待替班"):
+            _gpk = _g.get("period_key") or _g.get("month") or ""
+            if biweek.is_valid_period_key(_gpk):
+                _periods_set.add(_gpk)
+    except Exception:
+        pass
+    if biweek.is_valid_period_key(ss.get("ss_gap_focus_period") or ""):
+        _periods_set.add(ss["ss_gap_focus_period"])
+    _periods = sorted(_periods_set)
     if ss.get("ss_month_sel") not in _periods:
         ss["ss_month_sel"] = ssm.default_period()
     mc1, mc2, mc3 = st.columns([1.7, 2.1, 1.0])
     month = mc1.selectbox("排班周期（两周一排 · 14 天）", _periods, key="ss_month_sel",
-                          format_func=lambda k: "%s ~ %s" % (k, (db.parse_date(k) + timedelta(days=13)).isoformat()))
+                          format_func=lambda k: ssm.period_range(k))
+    if ss.get("ss_gap_focus") and ss.get("ss_gap_focus_period") != month:
+        ss["ss_gap_focus"] = None
+        ss["ss_gap_focus_period"] = None
     data = ssm.get_grid(month)
     flow = data.get("flow") or ssm.get_flow_state(month)
     status = data.get("status")
     with mc2:
         html('<div style="margin-top:26px;">%s %s　%s</div>' % (
             badge(ssm.period_label(month), "blue"),
-            badge("已发布·正式" if status == "published" else ("草稿" if status == "draft" else "待生成"), "green" if status == "published" else "yellow"),
+            badge("已发布" if status == "published" else ("草稿" if status == "draft" else "待生成"), "green" if status == "published" else "yellow"),
             badge("智能排班 · 双周 14 天 · 5 步流程", "blue")))
     with mc3:
         st.write("")
         if data["cells"]:
             export_button(pd.DataFrame(ssm.export_rows(month)), "智能排班表_双周_%s.csv" % month, "btn_ss_export_top")
     html(_ss_flow_chain(flow, status))
+    # v0.61：审核中心携带 period_key + 缺口 ID 直达 → 自动进入对应周期并定位缺口卡片
+    _focus_gid = ss.get("ss_gap_focus")
+    if _focus_gid:
+        _fg = leave.get_gap(_focus_gid)
+        if _fg and _fg.get("status") == "待替班" and ((_fg.get("period_key") or "") == month or (_fg.get("month") or "") == month):
+            _fgpk = _fg.get("period_key") or month
+            html('<div class="warn-box" id="ss-gap-focus"><b>已定位待替班缺口 #%d：</b>%s · %s %s（%s，双周周期 %s；当前周期 %s）</div>' % (
+                _fg["id"], esc(_fg.get("person_name") or ""), rules.fmt_md(_fg.get("gap_date") or ""),
+                esc(rules.shift_label(_fg.get("shift"))), esc(_fg.get("group_name") or ""),
+                esc(ssm.period_range(_fgpk)), esc(ssm.period_range(month))))
+            if st.button("取消缺口定位", key="btn_ss_gap_focus_clear"):
+                ss["ss_gap_focus"] = None
+                ss["ss_gap_focus_period"] = None
+                st.rerun()
+            _render_gap_card(_fg, rules.get_config(), prefix="bw")
+        else:
+            ss["ss_gap_focus"] = None
+            ss["ss_gap_focus_period"] = None
     _can_manage = is_approver() or can_schedule_any()
     _is_appr = is_approver()
 
@@ -2211,7 +2246,7 @@ def page_schedule():
     _ents = data.get("availability") or ssm.availability_entries(month)
     _cnt_y = len(_ents)
     html('<div class="info-box">排班周期：<b>%s ~ %s</b>。不可用/不排班清单共 <b>%d</b> 条（读取请休假已批准假期、公务外出登记、派遣支援派出/支援中状态）。</div>' % (
-        month + "-01", data["dates"][-1] if data["dates"] else month + "-28", _cnt_y))
+        data["dates"][0] if data["dates"] else month, data["dates"][-1] if data["dates"] else month, _cnt_y))
     if _ents:
         _arows = "".join('<tr><td>%s</td><td>%s · %s</td><td>%s</td><td>%s</td><td>%s ~ %s（%d 天）</td><td>%s</td></tr>' % (
             esc(e["person_name"]), esc(e.get("category") or ""), esc(e.get("group_name") or ""),
@@ -2986,7 +3021,7 @@ def _render_old_monthly_ui():
 def _bw_status_label(meta):
     if meta is None:
         return "待生成"
-    return {"草稿": "草稿", "待审核": "待审核", "已发布": "已发布·正式", "已驳回": "已驳回"}.get(meta["status"], meta["status"])
+    return {"草稿": "草稿", "待审核": "待审核", "已发布": "已发布", "已驳回": "已驳回"}.get(meta["status"], meta["status"])
 
 
 def bw_table_html(period_key, persons, rows, gap_map):
@@ -3099,12 +3134,12 @@ def _render_gap_card(gap, cfg, prefix="sub"):
     else:
         k_mode, k_pick, k_ok, k_reason, k_force = "sub_mode_%d" % gid, "sub_pick_%d" % gid, "btn_sub_ok_%d" % gid, "sub_reason_%d" % gid, "btn_sub_force_%d" % gid
     title_prefix = "双周待替班缺口" if scope == "双周" else "待替班缺口"
-    scope_txt = ("双周周期 %s" % (gap.get("period_key") or "—")) if scope == "双周" else ("月度 %s" % (gap.get("month") or "—"))
-    html('<div class="card card-warn"><b style="font-size:15.5px;">%s #%d：%s · %s（%s）· %s 班 · %s</b> %s'
+    scope_txt = ("双周周期 %s" % ssm.period_range(gap.get("period_key") or "—")) if scope == "双周" else ("月度 %s" % (gap.get("month") or "—"))
+    html('<div class="card card-warn"><b style="font-size:15.5px;">%s #%d：%s · %s（%s）· %s · %s</b> %s'
          '<div style="font-size:13.5px;color:var(--text-2);margin-top:4px;">需补能级：%s；来源：%s；所属范围：%s</div></div>' % (
              title_prefix, gid, esc(gap["person_name"]), rules.fmt_md(gap["gap_date"]),
              WD_CN[db.parse_date(gap["gap_date"]).weekday()],
-             esc(gap["shift"]), esc(gap["group_name"]), badge("待替班", "yellow"),
+             esc(rules.shift_label(gap["shift"])), esc(gap["group_name"]), badge("待替班", "yellow"),
              esc(gap["required_level"]), _gap_src_text(gap), esc(scope_txt)))
     _detail = leave.get_substitute_recommendation(gap, cfg)
     recs = _detail.get("recommended") or []
@@ -3132,7 +3167,7 @@ def _render_gap_card(gap, cfg, prefix="sub"):
     else:
         pick_names = ["%s（%s%s，当日原班次：%s）" % (
             c["person"]["name"], c["person"].get("nurse_level") or c["person"]["title"],
-            "，推荐" if c["recommended"] else "", c["shift"]) for c in cands]
+            "，推荐" if c["recommended"] else "", rules.shift_label(c["shift"])) for c in cands]
     if not pick_names:
         pcol.info("暂无可指定人员。")
         return
@@ -3147,10 +3182,10 @@ def _render_gap_card(gap, cfg, prefix="sub"):
     if not pv.get("ok"):
         html('<div class="err-box">%s</div>' % esc(pv.get("msg", "无法预演。")))
         return
-    html('<div class="info-box"><b>替班预演（%s）：</b>%s 原班次 <b>%s</b>（%s）→ <b>休</b>；新班次：<b>%s 班</b>（%s，%s）。<br/>%s 原班次 <b>%s</b> → <b>休</b>。</div>' % (
-        esc(scope_txt), esc(pv["rec"]["name"]), esc(pv["rec_old"]), esc(pv["rec_old_group"] or "—"),
-        esc(pv["new_shift"]), esc(pv["new_group"]), rules.fmt_md(gap["gap_date"]),
-        esc(pv["orig"]["name"]), esc(pv["orig_old"])))
+    html('<div class="info-box"><b>替班预演（%s）：</b>%s 原班次 <b>%s</b>（%s）→ <b>休</b>；新班次：<b>%s</b>（%s，%s）。<br/>%s 原班次 <b>%s</b> → <b>休</b>。</div>' % (
+        esc(scope_txt), esc(pv["rec"]["name"]), esc(rules.shift_label(pv["rec_old"])), esc(pv["rec_old_group"] or "—"),
+        esc(rules.shift_label(pv["new_shift"])), esc(pv["new_group"]), rules.fmt_md(gap["gap_date"]),
+        esc(pv["orig"]["name"]), esc(rules.shift_label(pv["orig_old"]))))
     required_role = "护士长" if gap.get("category") == "护士" else "科主任"
     if op() != required_role:
         html('<div class="warn-box">该替班须由 <b>%s</b>（%s）审核确认；当前操作人：%s，暂无确认权限。</div>' % (
@@ -3162,8 +3197,8 @@ def _render_gap_card(gap, cfg, prefix="sub"):
         if st.button("确认替班（%s 审核）" % required_role, type="primary", key=k_ok):
             res = leave.confirm_substitution(gid, rec_person["id"], fill_mode, "", False, op())
             if res["ok"]:
-                set_flash("success", "替班已确认并留痕：%s 原班次 %s → 休；%s 赴 %s 顶 %s 班（%s）；缺口 #%d 已补齐，排班表已同步更新。" % (
-                    pv["orig"]["name"], pv["orig_old"], pv["rec"]["name"], pv["new_group"], pv["new_shift"], scope_txt, gid))
+                set_flash("success", "替班已确认并留痕：%s 原班次 %s → 休；%s 赴 %s 顶 %s（%s）；缺口 #%d 已补齐，排班表已同步更新。" % (
+                    pv["orig"]["name"], rules.shift_label(pv["orig_old"]), pv["rec"]["name"], pv["new_group"], rules.shift_label(pv["new_shift"]), scope_txt, gid))
             else:
                 set_flash("error", res["msg"])
             st.rerun()
@@ -3177,8 +3212,8 @@ def _render_gap_card(gap, cfg, prefix="sub"):
             else:
                 res = leave.confirm_substitution(gid, rec_person["id"], fill_mode, sreason, True, op())
                 if res["ok"]:
-                    set_flash("warning", "已强制确认替班并留痕：%s 原班次 %s → 休；%s 赴 %s 顶 %s 班（%s，理由：%s）。" % (
-                        pv["orig"]["name"], pv["orig_old"], pv["rec"]["name"], pv["new_group"], pv["new_shift"], scope_txt, sreason.strip()))
+                    set_flash("warning", "已强制确认替班并留痕：%s 原班次 %s → 休；%s 赴 %s 顶 %s（%s，理由：%s）。" % (
+                        pv["orig"]["name"], rules.shift_label(pv["orig_old"]), pv["rec"]["name"], pv["new_group"], rules.shift_label(pv["new_shift"]), scope_txt, sreason.strip()))
                 else:
                     set_flash("error", res["msg"])
                 st.rerun()
@@ -3290,7 +3325,7 @@ def render_two_layer_section():
             if ss.get("tl_out_type") not in type_opts:
                 ss.pop("tl_out_type", None)
             out_type = o3.selectbox("类型", type_opts, key="tl_out_type")
-            month_first_d = db.parse_date("%s-01" % month)
+            month_first_d = db.parse_date("%s-01" % month) if len(str(month)) == 7 else db.parse_date(month)
             if not isinstance(ss.get("tl_out_start"), date):
                 ss["tl_out_start"] = month_first_d
             if not isinstance(ss.get("tl_out_end"), date):
@@ -3913,7 +3948,7 @@ def render_biweek_section():
                     res = biweek.sign_period(period_key, "科主任", True, op_doc, op())
                     if res["ok"]:
                         set_flash("success", "科主任已确认医生排班%s" % ("；双签完成，已生成正式双周排班表！" if res.get("published") else "，等待护士长确认护理排班。"))
-                        set_widget_state("bw_period_sel", "%s ~ %s（%s）" % (info["start_date"], info["end_date"], "已发布·正式" if res.get("published") else "待审核"))
+                        set_widget_state("bw_period_sel", "%s ~ %s（%s）" % (info["start_date"], info["end_date"], "已发布" if res.get("published") else "待审核"))
                     else:
                         set_flash("error", res["msg"])
                     st.rerun()
@@ -3941,7 +3976,7 @@ def render_biweek_section():
                     res = biweek.sign_period(period_key, "护士长", True, op_nurse, op())
                     if res["ok"]:
                         set_flash("success", "护士长已确认护理排班%s" % ("；双签完成，已生成正式双周排班表！" if res.get("published") else "，等待科主任确认医生排班。"))
-                        set_widget_state("bw_period_sel", "%s ~ %s（%s）" % (info["start_date"], info["end_date"], "已发布·正式" if res.get("published") else "待审核"))
+                        set_widget_state("bw_period_sel", "%s ~ %s（%s）" % (info["start_date"], info["end_date"], "已发布" if res.get("published") else "待审核"))
                     else:
                         set_flash("error", res["msg"])
                     st.rerun()
@@ -4399,7 +4434,7 @@ def page_leave():
         else:
             inv = leave.compute_involved_shifts(lv_p["id"], lv_start, lv_end)
             q = leave.get_quota(lv_p["id"], lv_type)
-            inv_text = "、".join("%s %s 班（%s，%s）" % (rules.fmt_md(x["work_date"]), x["shift"], x["group_name"], x.get("scope") or "月度") for x in inv) or "无（请假期间无排班班次）"
+            inv_text = "、".join("%s %s（%s，%s）" % (rules.fmt_md(x["work_date"]), rules.shift_label(x["shift"]), x["group_name"], x.get("scope") or "月度") for x in inv) or "无（请假期间无排班班次）"
             quota_txt = "剩余额度 %.1f 天，本次申请 %d 天%s" % (q["remaining"], days, "（额度不足，请先人工调整额度）" if q["remaining"] < days else "")
             html('<div class="%s">排班来源：<b>%s</b>；涉及班次 <b>%d</b> 个 —— %s。<br/>%s额度：%s。<br/>提前期：%s；单级审核：<b>%s</b>（%s → %s）</div>' % (
                 "info-box" if (q["remaining"] >= days and notice_days >= 7) else "warn-box",
@@ -4439,7 +4474,7 @@ def page_leave():
         notice = int(lv.get("notice_days") or 0)
         adv_b = badge("提前期 %d 天·合规" % notice, "green") if adv_ok else badge("不足提前期 %d 天·需特批" % notice, "yellow")
         inv = lv["involved"]
-        inv_text = "、".join("%s %s（%s，%s）" % (rules.fmt_md(x["work_date"]), x["shift"], x["group_name"], x.get("scope") or "月度") for x in inv) or "无"
+        inv_text = "、".join("%s %s（%s，%s）" % (rules.fmt_md(x["work_date"]), rules.shift_label(x["shift"]), x["group_name"], x.get("scope") or "月度") for x in inv) or "无"
         trail = []
         if lv.get("reviewed_at"):
             trail.append("%s 审核：%s（%s）%s" % (
@@ -4497,9 +4532,9 @@ def page_leave():
                 scope = g.get("scope") or "月度"
                 drows.append({
                     "缺口编号": g["id"], "范围": scope,
-                    "周期/月份": (g.get("period_key") or "") if scope == "双周" else (g["month"] or ""),
+                    "周期/月份": ssm.period_range(g.get("period_key") or "") if scope == "双周" else (g["month"] or ""),
                     "日期": g["gap_date"], "请假人": g["person_name"],
-                    "原班次": g["shift"], "组别": g["group_name"], "替班人": g.get("filled_by_name") or "—",
+                    "原班次": rules.shift_label(g["shift"]), "组别": g["group_name"], "替班人": g.get("filled_by_name") or "—",
                     "方式": g.get("fill_mode") or "", "是否强制": "是" if g.get("fill_forced") else "否",
                     "理由": g.get("fill_reason") or "", "操作人": g.get("operator") or "", "补齐时间": g.get("filled_time") or "",
                 })
@@ -4926,7 +4961,7 @@ def page_attendance():
             d_rows.append('<tr%s><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%s</td></tr>' % (
                 tr_style, esc((r.get("work_date") or "")[5:]), esc(r.get("person_name") or ""), esc(r.get("category") or ""),
                 esc(r.get("group_name") or "—"),
-                esc(r.get("shift") or "—"), esc(period), _cell_clock(r.get("clock_in"), r.get("work_date") or ""),
+                esc(rules.shift_label(r.get("shift")) if r.get("shift") else "—"), esc(period), _cell_clock(r.get("clock_in"), r.get("work_date") or ""),
                 _cell_clock(r.get("clock_out"), r.get("work_date") or ""), _st_badge(r),
                 int(r.get("late_minutes") or 0), int(r.get("early_minutes") or 0), esc(r.get("note") or "")))
         html('<div style="overflow-x:auto;"><table class="simple"><tr><th>日期</th><th>姓名</th><th>类别</th><th>组别</th><th>排班班次</th><th>应上时段</th>'
@@ -4937,7 +4972,7 @@ def page_attendance():
     if recs:
         _daily_exp = pd.DataFrame([{"日期": r.get("work_date") or "", "姓名": r.get("person_name") or "",
                                     "类别": r.get("category") or "", "组别": r.get("group_name") or "",
-                                    "排班班次": r.get("shift") or "",
+                                    "排班班次": rules.shift_label(r.get("shift")) if r.get("shift") else "",
                                     "应上时段": ((r.get("shift_start") or "") + "–" + (r.get("shift_end") or "")) if (r.get("shift_start") or r.get("shift_end")) else "",
                                     "上班打卡": r.get("clock_in") or "", "下班打卡": r.get("clock_out") or "",
                                     "判定结果": r.get("status") or "", "迟到(分)": int(r.get("late_minutes") or 0),
@@ -4995,7 +5030,7 @@ def page_performance():
     months = sch.list_months()
     def _perf_label(k):
         if biweek.is_valid_period_key(k):
-            return "%s~%s（双周排班）" % (k, (db.parse_date(k) + timedelta(days=13)).isoformat())
+            return "%s（双周排班）" % ssm.period_range(k)
         return "%s（月度排班）" % k
     label_by_month = {}
     for m in months:
@@ -6533,7 +6568,7 @@ def page_approval():
         notice = int(lv.get("notice_days") or 0)
         adv_b = badge("提前期 %d 天·合规" % notice, "green") if adv_ok else badge("不足提前期 %d 天·需特批" % notice, "yellow")
         inv = lv["involved"]
-        inv_text = "、".join("%s %s（%s，%s）" % (rules.fmt_md(x["work_date"]), x["shift"], x["group_name"], x.get("scope") or "月度") for x in inv) or "无"
+        inv_text = "、".join("%s %s（%s，%s）" % (rules.fmt_md(x["work_date"]), rules.shift_label(x["shift"]), x["group_name"], x.get("scope") or "月度") for x in inv) or "无"
         html('<div class="card card-warn"><b>请假 #%d · %s</b> %s %s %s · %s 至 %s（%d 天）'
              '<div style="font-size:13.5px;color:var(--text-2);margin-top:4px;line-height:1.8;">类别：%s；单级审核人：%s；提前期：%s<br/>事由：%s<br/>涉及班次 %d 个（双周优先/月度兜底）：%s</div></div>' % (
                  lv["id"], esc(lv["person_name"]), badge(lv["leave_type"], "blue"), adv_b,
@@ -6679,16 +6714,36 @@ def page_approval():
                 set_flash("error", _ares.get("msg") or "审核失败")
             st.rerun()
 
-    # 4) 待处理双周替班缺口
+    # 4) 待处理双周替班缺口（v0.61：每个缺口携带 period_key + 缺口 ID 直达智能排班并定位）
     bw_gaps = [g for g in leave.list_gaps(status="待替班") if (g.get("scope") or "月度") == "双周"]
     if bw_gaps:
         any_todo = True
-        brief = "<br/>".join("· 缺口 #%d：%s · %s %s 班（%s，双周周期 %s）" % (
-            g["id"], esc(g["person_name"]), rules.fmt_md(g["gap_date"]), esc(g["shift"]), esc(g["group_name"]),
-            esc(g.get("period_key") or "")) for g in bw_gaps[:8])
+        def _gap_period_key(g):
+            pk = g.get("period_key") or g.get("month") or ""
+            return pk if biweek.is_valid_period_key(pk) else pk
+        brief = "<br/>".join("· 缺口 #%d：%s · %s %s（%s，双周周期 %s）" % (
+            g["id"], esc(g["person_name"]), rules.fmt_md(g["gap_date"]), esc(rules.shift_label(g["shift"])), esc(g["group_name"]),
+            esc(ssm.period_range(_gap_period_key(g)))) for g in bw_gaps[:8])
         html('<div class="card card-warn"><b>待处理双周替班缺口（%d 个）</b><div style="font-size:13.5px;color:var(--text-2);margin-top:4px;line-height:1.8;">%s</div></div>' % (
             len(bw_gaps), brief))
+        for _g in bw_gaps[:20]:
+            _gpk = _gap_period_key(_g)
+            _gc1, _gc2 = st.columns([4.5, 1.5])
+            with _gc1:
+                html('<div class="small-note">缺口 #%d：%s · %s %s（%s，双周周期 %s）</div>' % (
+                    _g["id"], esc(_g["person_name"]), rules.fmt_md(_g["gap_date"]),
+                    esc(rules.shift_label(_g["shift"])), esc(_g["group_name"]), esc(ssm.period_range(_gpk))))
+            with _gc2:
+                if st.button("前往智能排班处理 #%d" % _g["id"], key="btn_ap_goto_bw_%d" % _g["id"], use_container_width=True):
+                    ss["ss_gap_focus"] = _g["id"]
+                    ss["ss_gap_focus_period"] = _gpk
+                    set_widget_state("ss_month_sel", _gpk)
+                    goto("智能排班")
+        _fg0 = bw_gaps[0]; _fgpk0 = _gap_period_key(_fg0)
         if st.button("前往智能排班·双周排班处理", key="btn_ap_goto_bw", type="primary"):
+            ss["ss_gap_focus"] = _fg0["id"]
+            ss["ss_gap_focus_period"] = _fgpk0
+            set_widget_state("ss_month_sel", _fgpk0)
             goto("智能排班")
 
     if not any_todo:

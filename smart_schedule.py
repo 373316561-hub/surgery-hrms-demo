@@ -114,6 +114,14 @@ def period_label(key):
     return str(key or "")
 
 
+def period_range(key):
+    """统一周期日期范围文案：双周周期 key 返回「YYYY-MM-DD ~ YYYY-MM-DD」；自然月/其他原样返回。"""
+    if _is_period_key(key):
+        end = (db.parse_date(key) + timedelta(days=13)).isoformat()
+        return "%s ~ %s" % (key, end)
+    return str(key or "")
+
+
 def period_bounds(key):
     if _is_period_key(key):
         start = db.parse_date(key)
@@ -2689,7 +2697,7 @@ def publish_month(month, operator, confirm_forced=False):
             conn.execute("INSERT INTO schedule_confirmations (month, person_id, status, note, updated_at) VALUES (?,?,?,?,?)",
                          (month, p["id"], "待确认", "", now))
         db.add_log(operator, "排班", "发布正式排班（智能排班）", target="%s 智能排班" % month,
-                   old_value="草稿", new_value="已发布·正式",
+                   old_value="草稿", new_value="已发布",
                    detail="发布时未处理硬违规 0 处；已逐项强制留痕硬违规 %d 处；软约束提醒 %d 项（不阻断发布）；已推送 %d 人确认%s" % (
                        len(hard_forced), len(soft), len(persons),
                        ("；强制明细：" + forced_detail) if forced_detail else ""), conn=conn)
@@ -2786,7 +2794,7 @@ def force_publish_month(month, operator, reasons=None, confirm=False):
                 conn.execute("INSERT INTO schedule_confirmations (month, person_id, status, note, updated_at) VALUES (?,?,?,?,?)",
                              (month, p["id"], "待确认", "", now))
             db.add_log(operator, "排班", "强制发布正式排班（智能排班）", target="%s 智能排班" % month,
-                       old_value="草稿（未处理硬违规 %d 项）" % len(hard_unforced), new_value="已发布·正式（强制发布）",
+                       old_value="草稿（未处理硬违规 %d 项）" % len(hard_unforced), new_value="已发布（强制发布）",
                        forced=1, reason="逐项理由见明细",
                        detail=detail_txt + "\n" + "\n".join(detail_parts), conn=conn)
     except Exception as e:
