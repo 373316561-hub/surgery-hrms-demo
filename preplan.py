@@ -41,14 +41,23 @@ def get_condition(cid):
     return None
 
 
-def add_condition(person_id, reason_type, start, end, detail, operator):
+def add_condition(person_id, reason_type, start, end, detail, operator, proxy_reason=""):
     detail = (detail or "").strip()
+    proxy_reason = (proxy_reason or "").strip()
+    actor0, _e0 = db.require_actor()
+    if _e0:
+        return _e0
+    person_id = int(person_id) if person_id is not None else int(actor0["person_id"])
+    actor, target, err = db.authorize_submission(person_id, proxy_reason=proxy_reason, allow_proxy=True)
+    if err:
+        return err
+    person = target
+    is_proxy = 1 if int(actor["person_id"]) != int(person["id"]) else 0
     try:
         start = db.parse_date(start)
         end = db.parse_date(end)
     except Exception:
         return {"ok": False, "msg": "起止日期格式无效，请使用 YYYY-MM-DD 或日期控件选择。"}
-    person = db.get_person(person_id)
     if person is None or person.get("status") != "在岗":
         return {"ok": False, "msg": "仅可为在岗人员登记排班前事项。"}
     if reason_type not in REASON_TYPES:
@@ -69,17 +78,28 @@ def add_condition(person_id, reason_type, start, end, detail, operator):
         return {"ok": False, "msg": "该人员在所选时段已有有效登记（#%d %s %s 至 %s），请勿重复登记。" % (
             ov["id"], ov["reason_type"], rules.fmt_md(ov["start_date"]), rules.fmt_md(ov["end_date"]))}
     now = db.now_str()
+    actor_label = db.actor_display(actor)
+    proxy_txt = ""
+    if is_proxy:
+        proxy_txt = "；代办人：%s（ID=%s，账号=%s，角色=%s），代办理由：%s，代办时间：%s" % (
+            actor.get("name"), actor.get("person_id"), actor.get("account"), actor.get("role"), proxy_reason, now)
     with db.db() as conn:
         cur = conn.execute(
-            "INSERT INTO preplan_conditions (person_id, person_name, reason_type, start_date, end_date, days, detail, status, created_by, created_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?)",
-            (person_id, person["name"], reason_type, start.isoformat(), end.isoformat(), days, detail, "有效", operator, now))
+            "INSERT INTO preplan_conditions (person_id, person_name, reason_type, start_date, end_date, days, detail, status, created_by, created_at, "
+            "is_proxy, proxy_by_id, proxy_by_name, proxy_by_account, proxy_by_role, proxy_reason, proxy_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            (person_id, person["name"], reason_type, start.isoformat(), end.isoformat(), days, detail, "有效", actor_label, now,
+             is_proxy, actor["person_id"] if is_proxy else 0, actor.get("name") if is_proxy else "",
+             actor.get("account") if is_proxy else "", actor.get("role") if is_proxy else "",
+             proxy_reason if is_proxy else "", now if is_proxy else ""))
         cid = cur.lastrowid
-        db.add_log(operator, "排班前情况", "新增事前登记",
+        db.add_log(actor_label, "排班前情况", "新增事前登记（代办）" if is_proxy else "新增事前登记",
                    target="%s · %s · %s 至 %s（%d 天）" % (person["name"], reason_type, rules.fmt_md(start.isoformat()),
                                                      rules.fmt_md(end.isoformat()), days),
-                   new_value="有效", detail="具体事由：%s；登记人：%s" % (detail, operator), conn=conn)
-    return {"ok": True, "id": cid}
+                   new_value="有效", detail="具体事由：%s；申请人：%s（ID=%s，账号=%s，类别=%s）；是否代办：%s%s" % (
+                       detail, person["name"], person["id"], person.get("account") or "", person.get("category") or "",
+                       "是" if is_proxy else "否", proxy_txt), conn=conn)
+    return {"ok": True, "id": cid, "is_proxy": bool(is_proxy)}
 
 
 def revoke_condition(cid, note, operator):

@@ -17,16 +17,23 @@ def required_reviewer(category):
     return "护士长" if category == "护士" else "科主任"
 
 
-def submit_request(person_id, req_type, start, end, reason, operator):
+def submit_request(person_id, req_type, start, end, reason, operator, proxy_reason=""):
     reason = (reason or "").strip()
+    proxy_reason = (proxy_reason or "").strip()
+    actor0, _e0 = db.require_actor()
+    if _e0:
+        return _e0
+    person_id = int(person_id) if person_id is not None else int(actor0["person_id"])
+    actor, target, err = db.authorize_submission(person_id, proxy_reason=proxy_reason, allow_proxy=True)
+    if err:
+        return err
+    person = target
+    is_proxy = 1 if int(actor["person_id"]) != int(person["id"]) else 0
     try:
         start = db.parse_date(start)
         end = db.parse_date(end)
     except Exception:
         return {"ok": False, "msg": "起止日期格式无效，请使用 YYYY-MM-DD 或日期控件选择。"}
-    person = db.get_person(person_id)
-    if person is None:
-        return {"ok": False, "msg": "请选择申请人。"}
     if person["status"] != "在岗":
         return {"ok": False, "msg": "%s 当前状态为「%s」，不参与排班，无需申请。" % (person["name"], person["status"])}
     if req_type not in REQUEST_TYPES:
@@ -42,23 +49,40 @@ def submit_request(person_id, req_type, start, end, reason, operator):
     advance_ok = 1 if notice_days >= 7 else 0
     required_role = required_reviewer(person["category"])
     now = db.now_str()
+    actor_label = db.actor_display(actor)
+    proxy_txt = ""
+    if is_proxy:
+        proxy_txt = "；代办人：%s（ID=%s，账号=%s，角色=%s），代办理由：%s，代办时间：%s" % (
+            actor.get("name"), actor.get("person_id"), actor.get("account"), actor.get("role"), proxy_reason, now)
     with db.db() as conn:
         cur = conn.execute(
-            "INSERT INTO general_requests (person_id, req_type, start_date, end_date, days, reason, notice_days, advance_ok, required_role, status, created_at, operator) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
+            "INSERT INTO general_requests (person_id, req_type, start_date, end_date, days, reason, notice_days, advance_ok, required_role, status, created_at, operator, "
+            "is_proxy, proxy_by_id, proxy_by_name, proxy_by_account, proxy_by_role, proxy_reason, proxy_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
             (person_id, req_type, start.isoformat(), end.isoformat(), days, reason, notice_days, advance_ok, required_role,
-             "待审核", now, operator))
+             "待审核", now, actor_label,
+             is_proxy, actor["person_id"] if is_proxy else 0, actor.get("name") if is_proxy else "",
+             actor.get("account") if is_proxy else "", actor.get("role") if is_proxy else "",
+             proxy_reason if is_proxy else "", now if is_proxy else ""))
         rid = cur.lastrowid
-        db.add_log(operator, "审核中心", "提交申请",
+        db.add_log(actor_label, "审核中心", "提交申请（代办）" if is_proxy else "提交申请",
                    target="%s · %s · %s 至 %s（%d 天）" % (person["name"], req_type, rules.fmt_md(start.isoformat()),
                                                      rules.fmt_md(end.isoformat()), days),
                    new_value="待审核（审核人：%s）" % required_role,
-                   detail="事由：%s；提前期 %d 天（%s）" % (reason, notice_days, "满足≥7天" if advance_ok else "不足7天需特批"),
+                   detail="事由：%s；提前期 %d 天（%s）；申请人：%s（ID=%s，账号=%s，类别=%s）；是否代办：%s%s" % (
+                       reason, notice_days, "满足≥7天" if advance_ok else "不足7天需特批",
+                       person["name"], person["id"], person.get("account") or "", person.get("category") or "",
+                       "是" if is_proxy else "否", proxy_txt),
                    conn=conn)
-    return {"ok": True, "id": rid, "advance_ok": advance_ok, "notice_days": notice_days, "required_role": required_role}
+    return {"ok": True, "id": rid, "advance_ok": advance_ok, "notice_days": notice_days, "required_role": required_role, "is_proxy": bool(is_proxy)}
 
 
 def review_request(req_id, approve, opinion, operator):
+    actor, _err = db.require_actor()
+    if _err:
+        return _err
+    if (not actor.get("is_approver")) or actor.get("role") not in ("科主任", "护士长"):
+        return {"ok": False, "msg": "无权限：仅对应审核人（科主任 / 护士长）可审核申请。"}
     opinion = (opinion or "").strip()
     with db.db() as conn:
         r = conn.execute(
@@ -68,8 +92,9 @@ def review_request(req_id, approve, opinion, operator):
             return {"ok": False, "msg": "申请不存在。"}
         req = dict(r)
     required = req.get("required_role") or required_reviewer(req["category"])
-    if operator != required:
-        return {"ok": False, "msg": "该申请须由%s审核。" % required}
+    if actor.get("role") != required:
+        return {"ok": False, "msg": "跨归口审核被拒绝：该申请须由%s审核，%s无权审核。" % (required, actor.get("role"))}
+    operator = db.actor_display(actor)
     if req["status"] != "待审核":
         return {"ok": False, "msg": "当前状态为「%s」，不能审核。" % req["status"]}
     now = db.now_str()

@@ -242,3 +242,32 @@ v0.19 起，「排班前人员情况」页新增两项可选的 DeepSeek 在线�
 - **测试与验收**：新增 `/tmp/hrms_v58_test.py` 19/19 PASS；原 16 套回归 224/224 PASS；Chrome 本地 8501 真实网页完成「生成双周→修正徐丽丽→发布→绩效汇总（抽查 2 医生/3 护士/1 支援）→重复汇总」「护士李婷 12/25→郑丽华替班全链路」「医生刘慧敏 12/26 手术日→陈志远跨组替班全链路」；DB 核验 20 条记录、补贴合计 2240、替班缺口已补齐、双方考勤组别/班次/时段与日志一致。证据 `/tmp/hrms_v58_final/`、`tests/report.md`。
 - **版本**：app.py v0.50、scheduler.py v0.11、performance.py v0.11、attendance.py v0.10、leave.py v0.12、biweek.py v0.8、smart_schedule.py v0.8、db.py v0.20、README.md v1.32、CHANGELOG.md v0.58。
 
+### v0.59 更新（2026-12-26）：员工补卡申请闭环 + 考勤业务层权限 + 代申请身份校验
+- **补齐员工补卡申请 → 负责人审批闭环**：考勤页新增「二、补卡申请（员工本人发起 · 负责人审批）」区（不改变导航/配色/布局风格）。
+  - 员工只能选择本人「漏打卡·待处理」异常（无他人选择控件），填写补卡日期（须与异常日期一致）、补卡时间 HH:MM、原因、证明材料信息后提交；申请归口：护士→护士长，医生/医助→科主任。
+  - 员工可在「我的补卡申请（状态与审批意见）」查看本人待审核/已通过/已驳回申请、审批人、审批意见、审批时间；负责人归口待审批区可填写意见通过/驳回。
+  - 审批通过：申请→已通过、异常→已补卡通过、扣分取消、绩效刷新（含双周周期记录）、留痕；驳回：申请→已驳回、异常→已驳回、维持原扣分、审批意见反馈员工、绩效维持、留痕。待审核期间审核人「直接处理」入口被停用并提示改走员工申请审批，避免流程混淆。
+  - 保留审核人直接处理入口于「三、本月考勤异常…· 审核人直接处理入口（不经过员工补卡申请）」，与员工申请分栏并明确说明不产生员工申请记录；重复提交（同一异常待审核唯一索引）、重复审批、跨归口审批均明确拒绝。
+- **考勤业务层权限（服务端真实身份）**：
+  - `db.py` 新增服务端登录身份上下文（登录后由 `app.py` 按 `auth_person_id` 从数据库加载可信档案：账号 ID、账号、姓名、角色、类别、是否审核人）；业务函数拒绝无可信身份调用，不再信任可伪造的 `operator` 角色字符串。
+  - `attendance.py` 的 `handle_late`、`handle_missing_punch`、`handle_backup_callin`、`review_makeup_request`、`simulate_punch`、`record_backup_callin`、`import_punch_ledger` 全部校验真实身份；仅科主任/护士长可审批核销，护士异常仅护士长、医生/医助异常仅科主任，普通员工/跨归口/重复处理/异常类型不匹配均明确拒绝。
+  - `audit_logs` 新增 `actor_person_id / actor_account / actor_name / actor_role`（旧库幂等补列），`db.add_log` 自动写入真实操作人身份（时间 `ts` 原有）；操作留痕页与导出展示账号 ID/账号/姓名/角色。
+  - `attendance_daily` 继续保留 v0.58 组别列；考勤页前端隐藏入口与服务端权限校验同时生效。
+- **限制普通账号代他人申请**：
+  - 请假（`leave.submit_leave`）、一般申请/外出（`approval.submit_request`）、排班前登记（`preplan.add_condition`）、补卡申请（`attendance.submit_makeup_request`）均接入 `db.authorize_submission`：普通员工仅可为本人提交；仅明确授权的负责人/代办角色（科主任、护士长）可代办他人，且必须填写代办理由。
+  - 代办记录完整字段（`is_proxy / proxy_by_id / proxy_by_name / proxy_by_account / proxy_by_role / proxy_reason / proxy_at`）写入 `leave_requests`、`general_requests`、`preplan_conditions`、`attendance_makeup_requests`；审计日志明细同步记录申请人、代办人、代办理由与代办时间。
+  - 前端：普通员工请假/排班前登记人员下拉仅本人，无代办理由框；科主任/护士长选择他人时显示「代办理由（为他人代办必填，将留痕）」。审批归口不因代办改变（护士→护士长，医生/医助→科主任）；`leave.review_leave`、`approval.review_request` 同步改为真实登录身份 + 归口校验。
+- **权限矩阵（v0.59）**：
+
+| 操作 | 普通员工（医生/护士/医助） | 科主任（陈志远） | 护士长（吴雅芳） |
+| --- | --- | --- | --- |
+| 提交请假 / 外出申请 / 排班前登记 / 补卡申请 | 仅本人 | 本人 + 授权代办（必填理由，留痕） | 本人 + 授权代办（必填理由，留痕） |
+| 审批补卡申请 / 直接补卡 / 核销迟到早退 / 核销备班返岗 | 禁止 | 仅医生/医助异常；护士异常跨归口拒绝 | 仅护士异常；医生/医助异常跨归口拒绝 |
+| 模拟打卡 / 打卡台账上传 | 禁止 | 允许（真实身份留痕） | 允许（真实身份留痕） |
+| 审批请假 / 一般申请 | 禁止 | 仅医生/医助申请 | 仅护士申请 |
+| 日志身份字段 | 记录本人（ID/账号/姓名/角色/时间） | 记录本人 | 记录本人 |
+
+- **数据库**：新增 `attendance_makeup_requests` 表（含待审核唯一索引）及 `leave_requests/general_requests/preplan_conditions` 代办字段、`audit_logs` 身份字段；共 54 表，旧库启动幂等补列。
+- **测试与验收**：新增 `/tmp/hrms_v59_test.py` 25/25 PASS；上一阶段两项 P0 v58 回归 19/19 PASS；原有 16 套回归 224/224 PASS；Chrome 本地 8501 真实网页完成普通员工补卡申请→护士长通过（徐丽丽扣分 3→0、绩效系数刷新）→员工查看；医生补卡申请→科主任驳回（赵子豪维持扣分、员工查看驳回意见）；护士长代办王芳请假完整留痕；普通员工请假下拉仅本人。证据 `/tmp/hrms_v59_final/`、`tests/report.md`。
+- **版本**：db.py v0.21、attendance.py v0.11、leave.py v0.13、approval.py v0.2、preplan.py v0.5、app.py v0.51、README.md v1.33、CHANGELOG.md v0.59。
+

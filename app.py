@@ -750,8 +750,11 @@ def page_login():
 
 
 if not ss["logged_in"]:
+    db.clear_actor()
     page_login()
     st.stop()
+# v0.59：服务端真实登录身份上下文（由 session 中的 person_id 从数据库加载可信档案，业务层不使用可伪造角色字符串）
+db.set_actor_by_person_id(int(ss.get("auth_person_id") or 0))
 
 
 # ===========================================================================
@@ -1535,9 +1538,15 @@ def page_preplan():
 
     st.subheader("一、新增事前登记")
     in_pool = [p for p in persons if p["status"] == "在岗"]
-    pool_names = [p["name"] for p in in_pool]
+    _pp_actor = db.get_current_actor() or {}
+    _pp_can_proxy = bool(_pp_actor.get("is_approver")) and (_pp_actor.get("role") in ("科主任", "护士长"))
+    if _pp_can_proxy:
+        pool_names = [p["name"] for p in in_pool]
+    else:
+        _self_name = _pp_actor.get("name") or ""
+        pool_names = [_self_name] if _self_name in [p["name"] for p in in_pool] else [p["name"] for p in in_pool][:1]
     if ss.get("pp_person") not in pool_names:
-        ss["pp_person"] = "李婷" if "李婷" in pool_names else (pool_names[0] if pool_names else "")
+        ss["pp_person"] = _pp_actor.get("name") if _pp_actor.get("name") in pool_names else (pool_names[0] if pool_names else "")
     if ss.get("pp_type") not in preplan.REASON_TYPES:
         ss["pp_type"] = preplan.REASON_TYPES[0]
     dflt = date.today() + timedelta(days=7)
@@ -1551,6 +1560,10 @@ def page_preplan():
     pp_start = a3.date_input("开始日期", key="pp_start")
     pp_end = a4.date_input("结束日期", key="pp_end")
     pp_note = st.text_input("具体事由（必填）", key="pp_note", placeholder="例如：参加省级普外科学术年会 / 赴XX医院进修")
+    _pp_proxy_reason = ""
+    if _pp_can_proxy and pp_person != (_pp_actor.get("name") or ""):
+        _pp_proxy_reason = st.text_input("代办理由（为他人代办必填，将留痕）", key="pp_proxy_reason",
+                                         placeholder="例如：本人无法操作，由科主任 / 护士长代办登记")
     pp_p = next((x for x in in_pool if x["name"] == pp_person), None)
     if pp_p is not None:
         if pp_end < pp_start:
@@ -1567,7 +1580,7 @@ def page_preplan():
             else:
                 html('<div class="small-note">共 <b>%d</b> 天；与本人已有有效登记无重叠。</div>' % dnum)
     if st.button("提交登记", type="primary", key="btn_pp_add"):
-        res = preplan.add_condition(pp_p["id"] if pp_p else 0, pp_type, pp_start, pp_end, pp_note, op())
+        res = preplan.add_condition(pp_p["id"] if pp_p else 0, pp_type, pp_start, pp_end, pp_note, op(), proxy_reason=_pp_proxy_reason)
         if res["ok"]:
             set_flash("success", "已登记：%s · %s · %s 至 %s（%d 天）；排班智能体生成草稿时将自动规避。" % (
                 pp_person, pp_type, rules.fmt_md(pp_start.isoformat()), rules.fmt_md(pp_end.isoformat()),
@@ -1629,7 +1642,11 @@ def page_preplan():
                     fail_msgs = []
                     ok_desc = []
                     for it in ai_valid:
-                        res = preplan.add_condition(it.get("person_id"), it["reason_type"], it["start_date"], it["end_date"], it["detail"], op())
+                        if (not _pp_can_proxy) and int(it.get("person_id") or 0) != int(_pp_actor.get("person_id") or 0):
+                            fail_msgs.append("%s：普通员工只能为本人登记（禁止代办他人）" % it.get("person_name"))
+                            continue
+                        res = preplan.add_condition(it.get("person_id"), it["reason_type"], it["start_date"], it["end_date"], it["detail"], op(),
+                                                    proxy_reason=("AI 解析批量登记（审核人代办）" if _pp_can_proxy and int(it.get("person_id") or 0) != int(_pp_actor.get("person_id") or 0) else ""))
                         if res.get("ok"):
                             ok_n += 1
                             ok_desc.append("%s %s %s 至 %s" % (it["person_name"], it["reason_type"], it["start_date"], it["end_date"]))
@@ -4278,8 +4295,15 @@ def page_leave():
     demo_date = leave.recommended_leave_date()
     in_pool = [p for p in persons if p["status"] == "在岗"]
     in_pool_names = [p["name"] for p in in_pool]
-    if ss.get("lv_person") not in in_pool_names:
-        ss["lv_person"] = "李婷" if "李婷" in in_pool_names else (in_pool_names[0] if in_pool_names else "")
+    _lv_actor = db.get_current_actor() or {}
+    _lv_can_proxy = bool(_lv_actor.get("is_approver")) and (_lv_actor.get("role") in ("科主任", "护士长"))
+    if _lv_can_proxy:
+        _lv_person_opts = in_pool_names
+    else:
+        _lv_self = _lv_actor.get("name") or ""
+        _lv_person_opts = [_lv_self] if _lv_self in in_pool_names else (["李婷"] if "李婷" in in_pool_names else in_pool_names[:1])
+    if ss.get("lv_person") not in _lv_person_opts:
+        ss["lv_person"] = _lv_actor.get("name") if _lv_actor.get("name") in _lv_person_opts else (_lv_person_opts[0] if _lv_person_opts else "")
     if "lv_start" not in ss or not isinstance(ss.get("lv_start"), date):
         ss["lv_start"] = demo_date
     if "lv_end" not in ss or not isinstance(ss.get("lv_end"), date):
@@ -4287,11 +4311,15 @@ def page_leave():
     if "lv_type" not in ss:
         ss["lv_type"] = "年假"
     l1, l2, l3, l4 = st.columns([1.2, 1, 1, 1])
-    lv_person_name = l1.selectbox("请假人员", in_pool_names, key="lv_person")
+    lv_person_name = l1.selectbox("请假人员", _lv_person_opts, key="lv_person")
     lv_type = l2.selectbox("假种", leave.LEAVE_TYPES, key="lv_type")
     lv_start = l3.date_input("开始日期", key="lv_start")
     lv_end = l4.date_input("结束日期", key="lv_end")
     lv_reason = st.text_input("请假事由（必填）", key="lv_reason", placeholder="例如：年假回乡探亲 / 家中有事")
+    _lv_proxy_reason = ""
+    if _lv_can_proxy and lv_person_name != (_lv_actor.get("name") or ""):
+        _lv_proxy_reason = st.text_input("代办理由（为他人代办必填，将留痕）", key="lv_proxy_reason",
+                                         placeholder="例如：本人无法操作，由科主任 / 护士长代办申请")
     lv_p = next(x for x in in_pool if x["name"] == lv_person_name)
     if lv_end < lv_start:
         html('<div class="err-box">结束日期不能早于开始日期。</div>')
@@ -4315,7 +4343,7 @@ def page_leave():
                 "双周优先 / 月度兜底", len(inv), esc(inv_text), esc(lv_type), esc(quota_txt), adv_b,
                 required_role, lv_p["category"], required_role))
     if st.button("提交请假申请（提交单级审核）", type="primary", key="btn_lv_submit"):
-        res = leave.submit_leave(lv_p["id"], lv_type, lv_start, lv_end, lv_reason, op())
+        res = leave.submit_leave(lv_p["id"], lv_type, lv_start, lv_end, lv_reason, op(), proxy_reason=_lv_proxy_reason)
         if res["ok"]:
             _ok_msg = "已提交请假申请：%s · %s · %s 至 %s（%d 天），待 %s 审核；涉及班次 %d 个；提前期 %d 天%s。" % (
                 lv_person_name, lv_type, rules.fmt_md(lv_start.isoformat()), rules.fmt_md(lv_end.isoformat()),
@@ -4585,12 +4613,144 @@ def page_attendance():
     else:
         html('<div class="info-box">模拟打卡与打卡台账上传由审核人（科主任 / 护士长）办理。</div>')
 
-    # ---------------- 二、本月考勤异常 ----------------
+    # ---------------- 二、补卡申请（员工本人发起 · 负责人审批） ----------------
     st.divider()
-    st.subheader("二、本月考勤异常（%s）" % cm)
+    st.subheader("二、补卡申请（员工本人发起 · 负责人审批）")
+    _att_actor = db.get_current_actor() or {}
+    _att_actor_id = int(_att_actor.get("person_id") or 0)
+    _att_actor_name = _att_actor.get("name") or ""
+    _att_role = _att_actor.get("role") or ""
+    _att_is_appr = bool(_att_actor.get("is_approver")) and _att_role in ("科主任", "护士长")
+    in_pool_all = [p for p in db.get_persons() if p["status"] == "在岗"]
+    pool_all_names = [p["name"] for p in in_pool_all]
+    if _att_is_appr:
+        if ss.get("mk_person") not in pool_all_names:
+            ss["mk_person"] = _att_actor_name if _att_actor_name in pool_all_names else (pool_all_names[0] if pool_all_names else "")
+        mk_person_name = st.selectbox("申请人（本人或授权负责人代办对象）", pool_all_names, key="mk_person")
+        mk_person = next((p for p in in_pool_all if p["name"] == mk_person_name), None)
+        _mk_is_proxy = bool(mk_person is not None and int(mk_person["id"]) != _att_actor_id)
+        if _mk_is_proxy:
+            html('<div class="small-note">当前为授权代办：%s 代办对象为 %s（普通员工仅可为本人提交；代办将记录申请人、代申请人、理由与时间）。</div>' % (
+                esc(_att_actor_name), esc(mk_person_name)))
+    else:
+        mk_person = next((p for p in in_pool_all if int(p["id"]) == _att_actor_id), None)
+        mk_person_name = mk_person["name"] if mk_person else ""
+        _mk_is_proxy = False
+        if mk_person is not None:
+            html('<div class="info-box">当前申请人：<b>%s（本人）</b>；普通员工只能为本人提交补卡申请，不能替他人申请，也不能直接审批。</div>' % esc(mk_person_name))
+    if mk_person is not None:
+        _mk_excs = []
+        with db.db() as conn:
+            _mk_excs = db.rows_to_dicts(conn.execute(
+                "SELECT e.* FROM attendance_exceptions e WHERE e.person_id=? AND e.exc_type='漏打卡' AND e.status='待处理' "
+                "AND NOT EXISTS (SELECT 1 FROM attendance_makeup_requests m WHERE m.exception_id=e.id AND m.status='待审核') "
+                "ORDER BY e.work_date DESC, e.id DESC", (mk_person["id"],)).fetchall())
+        if not _mk_excs:
+            html('<div class="info-box">%s 当前暂无「漏打卡·待处理」异常可提交补卡申请。</div>' % esc(mk_person_name))
+        else:
+            _mk_opts = ["#%d · %s · 漏打卡（%s）" % (e["id"], e["work_date"], (e.get("detail") or "")[:32]) for e in _mk_excs]
+            if ss.get("mk_exc") not in _mk_opts:
+                ss["mk_exc"] = _mk_opts[0]
+            _mk_sel_label = st.selectbox("选择本人待补卡异常（仅本人漏打卡待处理）", _mk_opts, key="mk_exc")
+            _mk_sel_idx = _mk_opts.index(_mk_sel_label) if _mk_sel_label in _mk_opts else 0
+            _mk_sel = _mk_excs[_mk_sel_idx]
+            _mk_sel_date = db.parse_date(_mk_sel["work_date"])
+            if (not isinstance(ss.get("mk_date"), date)) or ss.get("_mk_sel_exc_id") != _mk_sel["id"]:
+                ss["mk_date"] = _mk_sel_date
+                ss["_mk_sel_exc_id"] = _mk_sel["id"]
+            mk1, mk2 = st.columns([1.1, 1.2])
+            mk_date = mk1.date_input("补卡日期（须与异常日期一致）", key="mk_date")
+            mk_time = mk2.text_input("补卡时间 HH:MM（填写漏打的上班/下班时间）", key="mk_time",
+                                     placeholder="例如：08:00 或 16:05")
+            mk_reason = st.text_input("补卡原因（必填）", key="mk_reason",
+                                      placeholder="例如：当班抢救病人未及时打卡 / 交接班延误漏打下班卡")
+            mk_proof = st.text_input("证明材料信息（必填）", key="mk_proof",
+                                     placeholder="例如：交接班记录 12/25 第 3 页；科室证明编号 2026-12-08")
+            _mk_proxy_reason = ""
+            if _att_is_appr and _mk_is_proxy:
+                _mk_proxy_reason = st.text_input("代办理由（为他人代办必填，将留痕）", key="mk_proxy_reason",
+                                                 placeholder="例如：员工本人无法操作，由护士长 / 科主任代办补卡申请")
+            if st.button("提交补卡申请（提交负责人审批）", type="primary", key="btn_mk_submit"):
+                _mkres = attendance.submit_makeup_request(
+                    _mk_sel["id"], mk_date, mk_time, mk_reason, mk_proof, op(),
+                    person_id=mk_person["id"], proxy_reason=_mk_proxy_reason)
+                if _mkres.get("ok"):
+                    set_flash("success", "已提交补卡申请 #%d：%s %s 漏打卡，待 %s 审核；审批结果与意见将在下方「我的补卡申请」显示。" % (
+                        _mkres["id"], mk_person_name, rules.fmt_md(_mk_sel["work_date"]), _mkres.get("required_role") or ""))
+                    clear_widget_state("mk_time", "mk_reason", "mk_proof", "mk_proxy_reason")
+                else:
+                    set_flash("error", _mkres.get("msg") or "补卡申请提交失败")
+                st.rerun()
+
+    _my_mk = attendance.list_makeup_requests(person_id=_att_actor_id) if _att_actor_id else []
+    st.markdown("**我的补卡申请（状态与审批意见）**")
+    if _my_mk:
+        _mk_rows_html = []
+        for r in _my_mk:
+            _st_kind = "yellow" if r["status"] == "待审核" else ("green" if r["status"] == "已通过" else "red")
+            _proxy_txt = ("代办：%s（%s）｜理由：%s｜%s" % (r.get("proxy_by_name") or "", r.get("proxy_by_role") or "", r.get("proxy_reason") or "", r.get("proxy_at") or "")) if int(r.get("is_proxy") or 0) == 1 else "本人申请"
+            _mk_rows_html.append('<tr><td>#%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                r["id"], esc(r["work_date"]), esc(r.get("punch_time") or ""), esc(r.get("reason") or ""), esc(r.get("proof_info") or ""),
+                badge(r["status"], _st_kind), esc(r.get("required_role") or ""), esc(r.get("reviewer_name") or r.get("reviewer_role") or "—"),
+                esc(r.get("review_opinion") or ""), esc(r.get("reviewed_at") or "—"), esc(r.get("created_at") or ""), esc(_proxy_txt)))
+        html('<div style="overflow-x:auto;"><table class="simple"><tr><th>编号</th><th>补卡日期</th><th>补卡时间</th><th>原因</th><th>证明材料</th><th>状态</th><th>审核人</th><th>审批人</th><th>审批意见</th><th>审批时间</th><th>提交时间</th><th>申请/代办</th></tr>%s</table></div>' % "".join(_mk_rows_html))
+    else:
+        st.caption("暂无本人补卡申请。")
+
+    if _att_is_appr:
+        st.markdown("**补卡申请审批（按归口：护士 → 护士长；医生 / 医助 → 科主任）**")
+        _mk_todo = attendance.list_makeup_requests(status="待审核", required_role=_att_role)
+        if not _mk_todo:
+            html('<div class="info-box">当前无待您审批的补卡申请（%s）。</div>' % esc(_att_role))
+        for r in _mk_todo:
+            _proxy_txt = ("<br/>代办信息：%s（%s，账号 %s）｜理由：%s｜时间：%s" % (
+                esc(r.get("proxy_by_name") or ""), esc(r.get("proxy_by_role") or ""), esc(r.get("proxy_by_account") or ""),
+                esc(r.get("proxy_reason") or ""), esc(r.get("proxy_at") or ""))) if int(r.get("is_proxy") or 0) == 1 else ""
+            html('<div class="card card-warn"><b>补卡申请 #%d · %s</b> %s %s %s　%s'
+                 '<div style="font-size:13.5px;color:var(--text-2);line-height:1.8;margin-top:4px;">补卡日期：%s；补卡时间：%s；原因：%s<br/>证明材料：%s；申请人：%s（%s，账号 %s）；审核归口：%s%s</div></div>' % (
+                     r["id"], esc(r["person_name"]), badge(r["status"], "yellow"), badge(r["category"], "blue"),
+                     rules.fmt_md(r["work_date"]), badge("待审核", "yellow"),
+                     esc(r["work_date"]), esc(r.get("punch_time") or ""), esc(r.get("reason") or ""), esc(r.get("proof_info") or ""),
+                     esc(r["person_name"]), esc(r.get("category") or ""), esc(r.get("applicant_account") or ""),
+                     esc(r.get("required_role") or ""), _proxy_txt))
+            c1, c2, c3 = st.columns([3.2, 1.1, 1.1])
+            _mk_op = c1.text_input("补卡审批意见（通过/驳回均必填，将留痕）", key="mk_opinion_%d" % r["id"],
+                                   placeholder="通过：经核实当班在岗，同意补卡；驳回：证明材料不足，维持扣分")
+            if c2.button("通过补卡（员工申请）", type="primary", key="btn_mk_ok_%d" % r["id"], use_container_width=True):
+                _res = attendance.review_makeup_request(r["id"], True, _mk_op, op())
+                if _res.get("ok"):
+                    set_flash("success", "已通过 %s 的补卡申请 #%d：异常扣分取消并刷新绩效，结果已反馈员工。" % (r["person_name"], r["id"]))
+                else:
+                    set_flash("error", _res.get("msg") or "审批失败")
+                st.rerun()
+            if c3.button("驳回补卡（员工申请）", key="btn_mk_no_%d" % r["id"], use_container_width=True):
+                _res = attendance.review_makeup_request(r["id"], False, _mk_op, op())
+                if _res.get("ok"):
+                    set_flash("warning", "已驳回 %s 的补卡申请 #%d：维持原扣分并留痕，审批意见已反馈员工。" % (r["person_name"], r["id"]))
+                else:
+                    set_flash("error", _res.get("msg") or "审批失败")
+                st.rerun()
+        _mk_done = [r for r in attendance.list_makeup_requests(required_role=_att_role) if r["status"] != "待审核"]
+        if _mk_done:
+            st.markdown("**本归口已处理补卡申请（最近 50 条）**")
+            _done_html = []
+            for r in _mk_done[:50]:
+                _st_kind = "green" if r["status"] == "已通过" else "red"
+                _proxy_txt = ("%s｜%s" % (r.get("proxy_by_name") or "", r.get("proxy_reason") or "")) if int(r.get("is_proxy") or 0) == 1 else "本人"
+                _done_html.append('<tr><td>#%d</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                    r["id"], esc(r["person_name"]), esc(r["work_date"]), esc(r.get("punch_time") or ""),
+                    badge(r["status"], _st_kind), esc(r.get("reviewer_name") or r.get("reviewer_role") or ""),
+                    esc(r.get("review_opinion") or ""), esc(r.get("reviewed_at") or ""), esc(_proxy_txt)))
+            html('<div style="overflow-x:auto;"><table class="simple"><tr><th>编号</th><th>申请人</th><th>补卡日期</th><th>补卡时间</th><th>状态</th><th>审批人</th><th>审批意见</th><th>审批时间</th><th>申请/代办</th></tr>%s</table></div>' % "".join(_done_html))
+
+    # ---------------- 三、本月考勤异常（审核人直接处理，与员工补卡申请流程区分） ----------------
+    st.divider()
+    st.subheader("三、本月考勤异常（%s）· 审核人直接处理入口（不经过员工补卡申请）" % cm)
+    html('<div class="small-note">流程区分：员工补卡申请请走上方「二、补卡申请」流程（申请状态：待审核/已通过/已驳回，审批通过写入异常状态「已补卡通过」）；本区为审核人直接处理入口（不产生员工申请记录，仅在异常台账标记已补卡通过/已驳回）。若异常已有待审核补卡申请，直接处理按钮将停用并提示改走员工申请审批。</div>')
     if not is_approver():
         html('<div class="info-box">考勤异常核销、补卡审批与调休额度调整由审核人（科主任 / 护士长）办理。</div>')
     excs = attendance.list_exceptions(cm)
+    _pending_mk_map = {r["exception_id"]: r for r in attendance.list_makeup_requests(status="待审核")}
     if not excs:
         html('<div class="ok-box">本月暂无考勤异常记录。</div>')
     for e in excs:
@@ -4605,30 +4765,38 @@ def page_attendance():
                  rules.fmt_md(e["work_date"]), WD_CN[db.parse_date(e["work_date"]).weekday()],
                  int(e.get("penalty") or 0), int(e.get("effective_penalty") or 0), esc(e.get("detail") or ""), handled_text))
         if e["status"] == "待处理" and is_approver():
-            if e["exc_type"] in ("迟到", "早退"):
+            _req_role_e = attendance.required_role_for_person({"category": e.get("category") or ""})
+            _pend_mk = _pending_mk_map.get(e["id"])
+            if _att_role != _req_role_e:
+                html('<div class="warn-box">归口提示：%s（%s）的考勤异常须由 <b>%s</b> 处理；当前操作人 %s（%s）不得跨归口处理。</div>' % (
+                    esc(e["person_name"]), esc(e.get("category") or ""), esc(_req_role_e), esc(_att_actor_name), esc(_att_role)))
+            elif _pend_mk is not None:
+                html('<div class="info-box">该异常已有员工补卡申请 <b>#%d</b>（申请人：%s，状态：待审核），请在上方「补卡申请审批」区处理；本直接处理入口已停用，避免与员工申请流程混淆。</div>' % (
+                    _pend_mk["id"], esc(_pend_mk.get("applicant_name") or "")))
+            elif e["exc_type"] in ("迟到", "早退"):
                 c1, c2 = st.columns([3.4, 1.2])
                 opinion = c1.text_input("核销备注/理由（必填，将留痕）", key="att_op_%d" % e["id"], placeholder="例如：因抢救病人交接导致迟到，科室已核实")
-                if c2.button("人工核销", type="primary", key="btn_att_late_%d" % e["id"], use_container_width=True):
+                if c2.button("人工核销（审核人直接处理）", type="primary", key="btn_att_late_%d" % e["id"], use_container_width=True):
                     res = attendance.handle_late(e["id"], opinion, op())
                     if res["ok"]:
                         set_flash("success", "已人工核销 %s %s %s异常：扣分取消并留痕。" % (e["person_name"], rules.fmt_md(e["work_date"]), e["exc_type"]))
                     else:
                         set_flash("error", res["msg"])
                     st.rerun()
-            else:
+            elif e["exc_type"] == "漏打卡":
                 c1, c2, c3 = st.columns([3.2, 1.1, 1.1])
                 opinion = c1.text_input("补卡审批意见（必填，将留痕）", key="att_op_%d" % e["id"], placeholder="例如：经核实当日正常出勤，同意补卡")
-                if c2.button("通过补卡", type="primary", key="btn_att_pass_%d" % e["id"], use_container_width=True):
+                if c2.button("直接通过补卡（不经过员工申请）", type="primary", key="btn_att_pass_%d" % e["id"], use_container_width=True):
                     res = attendance.handle_missing_punch(e["id"], True, opinion, op())
                     if res["ok"]:
-                        set_flash("success", "已通过 %s %s 补卡审批：扣分取消并留痕。" % (e["person_name"], rules.fmt_md(e["work_date"])))
+                        set_flash("success", "已通过 %s %s 补卡审批（审核人直接处理）：扣分取消并留痕。" % (e["person_name"], rules.fmt_md(e["work_date"])))
                     else:
                         set_flash("error", res["msg"])
                     st.rerun()
-                if c3.button("驳回补卡", key="btn_att_rej_%d" % e["id"], use_container_width=True):
+                if c3.button("直接驳回补卡（不经过员工申请）", key="btn_att_rej_%d" % e["id"], use_container_width=True):
                     res = attendance.handle_missing_punch(e["id"], False, opinion, op())
                     if res["ok"]:
-                        set_flash("warning", "已驳回 %s %s 补卡申请：维持原扣分并留痕。" % (e["person_name"], rules.fmt_md(e["work_date"])))
+                        set_flash("warning", "已驳回 %s %s 补卡审批（审核人直接处理）：维持原扣分并留痕。" % (e["person_name"], rules.fmt_md(e["work_date"])))
                     else:
                         set_flash("error", res["msg"])
                     st.rerun()
@@ -4641,9 +4809,9 @@ def page_attendance():
                                   "处理时间": e.get("handled_at") or "", "处理意见": e.get("opinion") or ""} for e in excs])
         export_button(_exc_exp, "考勤异常台账_%s.csv" % cm, "btn_att_exc_export")
 
-    # ---------------- 三、本月考勤判定表（按日） ----------------
+    # ---------------- 四、本月考勤判定表（按日） ----------------
     st.divider()
-    st.subheader("三、本月考勤判定表（按日）")
+    st.subheader("四、本月考勤判定表（按日）")
     filt_opts = ["全部记录", "仅异常", "仅无需打卡/非排班", "今日"]
     if ss.get("att_daily_filter") not in filt_opts:
         ss.pop("att_daily_filter", None)
@@ -4713,9 +4881,9 @@ def page_attendance():
                                     "早退(分)": int(r.get("early_minutes") or 0), "说明": r.get("note") or ""} for r in recs])
         export_button(_daily_exp, "考勤判定表_%s.csv" % cm, "btn_att_daily_export")
 
-    # ---------------- 四、本月考勤自动统计 ----------------
+    # ---------------- 五、本月考勤自动统计 ----------------
     st.divider()
-    st.subheader("四、本月考勤自动统计（%s 排班口径）" % cm)
+    st.subheader("五、本月考勤自动统计（%s 排班口径）" % cm)
     stats = attendance.get_attendance_stats(cm)
     rows = []
     for s in stats:
@@ -6254,6 +6422,10 @@ def page_logs():
             nv = l.get("new_value") or ""
             rows.append({
                 "时间": l["ts"], "操作人": l["operator"], "模块": l["module"], "动作": l["action"],
+                "操作账号ID": int(l.get("actor_person_id") or 0) or "",
+                "操作账号": l.get("actor_account") or "",
+                "操作人姓名": l.get("actor_name") or "",
+                "操作人角色": l.get("actor_role") or "",
                 "对象": l["target"], "原值 → 新值": ("%s → %s" % (ov, nv)) if (ov or nv) else "",
                 "是否强制": "是" if l["forced"] else "否", "理由": l["reason"] or "", "详情/说明": l["detail"] or "",
             })
@@ -6479,6 +6651,12 @@ def page_approval():
     ap_start = f3.date_input("开始日期", key="ap_start")
     ap_end = f4.date_input("结束日期", key="ap_end")
     ap_reason = st.text_input("申请事由（必填）", key="ap_reason", placeholder="例如：参加省级普外科学术年会 / 赴基层医院支教")
+    _ap_actor = db.get_current_actor() or {}
+    _ap_can_proxy = bool(_ap_actor.get("is_approver")) and (_ap_actor.get("role") in ("科主任", "护士长"))
+    _ap_proxy_reason = ""
+    if _ap_can_proxy and ap_person != (_ap_actor.get("name") or ""):
+        _ap_proxy_reason = st.text_input("代办理由（为他人代办必填，将留痕）", key="ap_proxy_reason",
+                                         placeholder="例如：本人无法操作，由科主任 / 护士长代办申请")
     ap_p = next((x for x in in_pool if x["name"] == ap_person), None)
     if ap_p is not None:
         nd = (ap_start - date.today()).days
@@ -6491,7 +6669,7 @@ def page_approval():
                 "info-box" if nd >= 7 else "warn-box", adv_b, req_role, ap_p["category"], req_role,
                 (ap_end - ap_start).days + 1))
     if st.button("提交申请", type="primary", key="btn_ap_submit"):
-        res = approval.submit_request(ap_p["id"] if ap_p else 0, ap_type, ap_start, ap_end, ap_reason, op())
+        res = approval.submit_request(ap_p["id"] if ap_p else 0, ap_type, ap_start, ap_end, ap_reason, op(), proxy_reason=_ap_proxy_reason)
         if res["ok"]:
             set_flash("success", "已提交申请（%s），待 %s 审核；提前期 %d 天%s。" % (
                 ap_type, res["required_role"], res["notice_days"], "" if res["advance_ok"] else "（不足 7 天，通过须特批说明）"))

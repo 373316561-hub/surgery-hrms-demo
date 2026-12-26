@@ -2,6 +2,7 @@
 """考勤（v0.2，v0.28）：打卡数据集与模拟打卡、按可调阈值判定（APN/医生班次）、
 考勤日表 attendance_daily 写入、异常自动核销/生成、补卡审批、月统计与调休。"""
 import hashlib
+import sqlite3
 from datetime import date, datetime, timedelta
 
 import db
@@ -527,6 +528,10 @@ def seed_month_punches(month, operator="系统初始化", log=False):
 # 模拟打卡 / 重判
 # ---------------------------------------------------------------------------
 def simulate_punch(person_id, work_date, clock_in_hhmm, clock_out_hhmm, operator, remark="模拟打卡"):
+    actor, _err = _require_approver_actor()
+    if _err:
+        return _err
+    operator = db.actor_display(actor)
     person = db.get_person(person_id)
     if person is None:
         return {"ok": False, "msg": "人员不存在。"}
@@ -780,52 +785,292 @@ def _refresh_perf(month, person_id):
         pass
 
 
+def _refresh_perf_for_date(work_date, person_id):
+    """考勤审批/核销后刷新绩效（兼容自然月与已生成的双周周期记录）。"""
+    try:
+        import performance
+        if hasattr(performance, "refresh_attendance_for_date"):
+            performance.refresh_attendance_for_date(work_date, person_id)
+        else:
+            performance.refresh_attendance(str(work_date)[:7], person_id)
+    except Exception:
+        pass
+
+
+# ---------------------------------------------------------------------------
+# v0.59：考勤业务层真实身份校验（服务端，不依赖前端隐藏按钮 / 可伪造 operator 字符串）
+# ---------------------------------------------------------------------------
+ATTENDANCE_APPROVER_ROLES = ("科主任", "护士长")
+
+
+def required_role_for_person(person):
+    """审批归口：护士→护士长；医生/医助→科主任。"""
+    if person and person.get("category") == "护士":
+        return "护士长"
+    return "科主任"
+
+
+def _require_approver_actor(required_role=None):
+    actor, err = db.require_actor()
+    if err:
+        return None, err
+    if (not actor.get("is_approver")) or actor.get("role") not in ATTENDANCE_APPROVER_ROLES:
+        return actor, {"ok": False, "msg": "无权限：仅科主任、护士长可办理考勤审批/核销；普通员工（%s）不得处理考勤异常。" % (actor.get("name") or actor.get("role") or "未知")}
+    if required_role and actor.get("role") != required_role:
+        return actor, {"ok": False, "msg": "跨归口处理被拒绝：该异常/申请须由%s处理，%s无权处理。" % (required_role, actor.get("role"))}
+    return actor, None
+
+
+def _pending_makeup_for_exception(conn, exception_id):
+    try:
+        r = conn.execute("SELECT * FROM attendance_makeup_requests WHERE exception_id=? AND status='待审核' ORDER BY id DESC LIMIT 1",
+                         (exception_id,)).fetchone()
+        return dict(r) if r else None
+    except Exception:
+        return None
+
+
 def handle_late(exc_id, opinion, operator):
-    """迟到 / 早退人工核销。"""
+    """迟到 / 早退人工核销（审核人直接处理；服务端校验真实登录身份与归口）。"""
+    actor, _err = _require_approver_actor()
+    if _err:
+        return _err
     opinion = (opinion or "").strip()
     if not opinion:
         return {"ok": False, "msg": "请填写核销备注/理由。"}
     with db.db() as conn:
-        r = conn.execute("SELECT e.*, p.name FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?", (exc_id,)).fetchone()
+        r = conn.execute("SELECT e.*, p.name, p.category FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?", (exc_id,)).fetchone()
         if r is None:
             return {"ok": False, "msg": "异常记录不存在。"}
         e = dict(r)
+        _scope_err = _require_approver_actor(required_role_for_person(e))[1]
+        if _scope_err:
+            return _scope_err
         if e["exc_type"] not in ("迟到", "早退"):
-            return {"ok": False, "msg": "仅「迟到 / 早退」异常可做人工核销。"}
+            return {"ok": False, "msg": "异常类型不匹配：仅「迟到 / 早退」异常可做人工核销。"}
         if e["status"] != "待处理":
-            return {"ok": False, "msg": "该记录已处理（当前状态：%s）。" % e["status"]}
+            return {"ok": False, "msg": "重复处理被拒绝：该异常已处理（当前状态：%s）。" % e["status"]}
+        handler_label = db.actor_display(actor)
         conn.execute("UPDATE attendance_exceptions SET status='已核销', handler=?, opinion=?, handled_at=? WHERE id=?",
-                     (operator, opinion, db.now_str(), exc_id))
-        db.add_log(operator, "考勤", "异常人工核销", target="%s %s %s" % (e["name"], rules.fmt_md(e["work_date"]), e["exc_type"]),
+                     (handler_label, opinion, db.now_str(), exc_id))
+        db.add_log(handler_label, "考勤", "异常人工核销", target="%s %s %s" % (e["name"], rules.fmt_md(e["work_date"]), e["exc_type"]),
                    old_value="待处理（扣 %d 分）" % e["penalty"], new_value="已核销（扣分取消）",
-                   reason=opinion, conn=conn)
-    _refresh_perf(e["work_date"][:7], e["person_id"])
+                   reason=opinion,
+                   detail="审核人直接处理（不经过员工补卡申请）；操作账号 ID=%s 账号=%s 姓名=%s 角色=%s" % (
+                       actor.get("person_id"), actor.get("account"), actor.get("name"), actor.get("role")),
+                   conn=conn)
+    _refresh_perf_for_date(e["work_date"], e["person_id"])
     return {"ok": True}
 
 
 def handle_missing_punch(exc_id, approve, opinion, operator):
+    """审核人直接补卡审批（不经过员工补卡申请；与员工申请流程分栏、状态区分）。"""
+    actor, _err = _require_approver_actor()
+    if _err:
+        return _err
     opinion = (opinion or "").strip()
     if not opinion:
         return {"ok": False, "msg": "请填写补卡审批意见。"}
     new_status = "已补卡通过" if approve else "已驳回"
     with db.db() as conn:
-        r = conn.execute("SELECT e.*, p.name FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?", (exc_id,)).fetchone()
+        r = conn.execute("SELECT e.*, p.name, p.category FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?", (exc_id,)).fetchone()
         if r is None:
             return {"ok": False, "msg": "异常记录不存在。"}
         e = dict(r)
+        _scope_err = _require_approver_actor(required_role_for_person(e))[1]
+        if _scope_err:
+            return _scope_err
         if e["exc_type"] != "漏打卡":
-            return {"ok": False, "msg": "仅「漏打卡」异常可做补卡审批。"}
+            return {"ok": False, "msg": "异常类型不匹配：仅「漏打卡」异常可做补卡审批。"}
         if e["status"] != "待处理":
-            return {"ok": False, "msg": "该记录已处理（当前状态：%s）。" % e["status"]}
+            return {"ok": False, "msg": "重复处理被拒绝：该异常已处理（当前状态：%s）。" % e["status"]}
+        _pend = _pending_makeup_for_exception(conn, exc_id)
+        if _pend is not None:
+            return {"ok": False, "msg": "该异常已有员工补卡申请 #%d 待审核，请到「补卡申请审批」区处理，不能走审核人直接处理入口。" % _pend["id"]}
+        handler_label = db.actor_display(actor)
         conn.execute("UPDATE attendance_exceptions SET status=?, handler=?, opinion=?, handled_at=? WHERE id=?",
-                     (new_status, operator, opinion, db.now_str(), exc_id))
-        db.add_log(operator, "考勤", "补卡审批（通过）" if approve else "补卡审批（驳回）",
+                     (new_status, handler_label, opinion, db.now_str(), exc_id))
+        db.add_log(handler_label, "考勤", "补卡审批（通过）" if approve else "补卡审批（驳回）",
                    target="%s %s 漏打卡" % (e["name"], rules.fmt_md(e["work_date"])),
                    old_value="待处理（扣 %d 分）" % e["penalty"],
                    new_value="已补卡通过（扣分取消）" if approve else "已驳回（维持扣 %d 分）" % e["penalty"],
-                   reason=opinion, conn=conn)
-    _refresh_perf(e["work_date"][:7], e["person_id"])
+                   reason=opinion,
+                   detail="审核人直接处理（不经过员工补卡申请）；操作账号 ID=%s 账号=%s 姓名=%s 角色=%s" % (
+                       actor.get("person_id"), actor.get("account"), actor.get("name"), actor.get("role")),
+                   conn=conn)
+    _refresh_perf_for_date(e["work_date"], e["person_id"])
     return {"ok": True, "status": new_status}
+
+
+# ---------------------------------------------------------------------------
+# v0.59：员工补卡申请 → 负责人审批闭环（与“审核人直接处理”明确区分）
+# ---------------------------------------------------------------------------
+def _norm_punch_time(raw):
+    s = (raw or "").strip()
+    if not s:
+        return None
+    m = _parse_hm(s)
+    if m is None:
+        return None
+    return "%02d:%02d" % (m // 60, m % 60)
+
+
+def submit_makeup_request(exception_id, work_date, punch_time, reason, proof_info="", operator="", person_id=None, proxy_reason=""):
+    """员工本人（或授权负责人/代办角色）提交补卡申请；普通员工只能对本人异常发起。
+    服务端校验真实登录身份、申请人/代办权限、异常归属与类型、重复提交拦截，并完整留痕。"""
+    reason = (reason or "").strip()
+    proof_info = (proof_info or "").strip()
+    proxy_reason = (proxy_reason or "").strip()
+    actor0, err0 = db.require_actor()
+    if err0:
+        return err0
+    target_id = int(person_id) if person_id is not None else int(actor0["person_id"])
+    actor, target, err = db.authorize_submission(target_id, proxy_reason=proxy_reason, allow_proxy=True)
+    if err:
+        return err
+    is_proxy = 1 if int(actor["person_id"]) != int(target["id"]) else 0
+    try:
+        wd = db.parse_date(work_date).isoformat()
+    except Exception:
+        return {"ok": False, "msg": "补卡日期格式无效，请选择 YYYY-MM-DD 日期。"}
+    if not reason:
+        return {"ok": False, "msg": "请填写补卡原因。"}
+    if not proof_info:
+        return {"ok": False, "msg": "请填写证明材料信息（如交接班记录、科室证明编号、排班表/监控核实说明）。"}
+    pt = _norm_punch_time(punch_time)
+    if pt is None:
+        return {"ok": False, "msg": "补卡时间格式须为 HH:MM（如 08:00 / 16:05）。"}
+    with db.db() as conn:
+        r = conn.execute("SELECT e.*, p.name, p.category, p.account FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?",
+                         (exception_id,)).fetchone()
+        if r is None:
+            return {"ok": False, "msg": "异常记录不存在。"}
+        exc = dict(r)
+        if int(exc["person_id"]) != int(target["id"]):
+            return {"ok": False, "msg": "只能对申请人本人的异常提交补卡申请，禁止替他人申请。"}
+        if exc["exc_type"] != "漏打卡":
+            return {"ok": False, "msg": "仅「漏打卡」异常可提交补卡申请（当前异常类型：%s）。" % exc["exc_type"]}
+        if exc["work_date"] != wd:
+            return {"ok": False, "msg": "补卡日期须与异常日期一致（%s）。" % exc["work_date"]}
+        if exc["status"] != "待处理":
+            return {"ok": False, "msg": "该异常已处理（当前状态：%s），不可重复提交补卡申请。" % exc["status"]}
+        old_req = conn.execute("SELECT id, status FROM attendance_makeup_requests WHERE exception_id=? AND status='待审核' LIMIT 1",
+                               (exception_id,)).fetchone()
+        if old_req is not None:
+            return {"ok": False, "msg": "重复提交被拒绝：该异常已有待审核补卡申请 #%d。" % old_req["id"]}
+        required_role = "护士长" if (target.get("category") == "护士") else "科主任"
+        now = db.now_str()
+        try:
+            cur = conn.execute(
+                "INSERT INTO attendance_makeup_requests (exception_id, person_id, work_date, exc_type, punch_time, reason, proof_info, required_role, status, "
+                "applicant_id, applicant_name, applicant_account, applicant_role, is_proxy, proxy_by_id, proxy_by_name, proxy_by_account, proxy_by_role, proxy_reason, proxy_at, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                (exception_id, target["id"], wd, "漏打卡", pt, reason, proof_info, required_role, "待审核",
+                 target["id"], target["name"], target.get("account") or "", target.get("category") or "",
+                 is_proxy, actor["person_id"] if is_proxy else 0, actor.get("name") if is_proxy else "",
+                 actor.get("account") if is_proxy else "", actor.get("role") if is_proxy else "",
+                 proxy_reason if is_proxy else "", now if is_proxy else "", now, now))
+            rid = cur.lastrowid
+        except sqlite3.IntegrityError:
+            return {"ok": False, "msg": "重复提交被拒绝：该异常已有待审核补卡申请。"}
+        proxy_txt = ""
+        if is_proxy:
+            proxy_txt = "；代办人：%s（ID=%s，账号=%s，角色=%s），代办理由：%s，代办时间：%s" % (
+                actor.get("name"), actor.get("person_id"), actor.get("account"), actor.get("role"), proxy_reason, now)
+        db.add_log(db.actor_display(actor), "考勤", "提交补卡申请",
+                   target="%s %s 漏打卡（申请 #%d）" % (target["name"], rules.fmt_md(wd), rid),
+                   new_value="待审核（审核人：%s）" % required_role,
+                   reason=reason,
+                   detail="补卡时间：%s；证明材料：%s；申请人：%s（ID=%s，账号=%s，类别=%s）；是否代办：%s%s" % (
+                       pt, proof_info, target["name"], target["id"], target.get("account") or "", target.get("category") or "",
+                       "是" if is_proxy else "否", proxy_txt),
+                   conn=conn)
+    return {"ok": True, "id": rid, "status": "待审核", "required_role": required_role, "is_proxy": bool(is_proxy)}
+
+
+def list_makeup_requests(person_id=None, status=None, required_role=None, exception_id=None, month=None):
+    sql = ("SELECT m.*, p.name AS person_name, p.category, p.group_name, p.title, p.nurse_level "
+           "FROM attendance_makeup_requests m JOIN persons p ON p.id=m.person_id WHERE 1=1")
+    args = []
+    if person_id:
+        sql += " AND m.person_id=?"
+        args.append(int(person_id))
+    if status:
+        sql += " AND m.status=?"
+        args.append(status)
+    if required_role:
+        sql += " AND m.required_role=?"
+        args.append(required_role)
+    if exception_id:
+        sql += " AND m.exception_id=?"
+        args.append(int(exception_id))
+    if month:
+        sql += " AND substr(m.work_date, 1, 7)=?"
+        args.append(month)
+    sql += " ORDER BY m.id DESC"
+    with db.db() as conn:
+        return db.rows_to_dicts(conn.execute(sql, args).fetchall())
+
+
+def review_makeup_request(request_id, approve, opinion, operator=""):
+    """负责人审批员工补卡申请：真实登录身份 + 归口 + 重复审批拦截 + 扣分恢复/维持 + 绩效刷新 + 留痕。"""
+    actor, _err = _require_approver_actor()
+    if _err:
+        return _err
+    opinion = (opinion or "").strip()
+    if not opinion:
+        return {"ok": False, "msg": "请填写审批意见（通过或驳回均必填）。"}
+    req_new_status = "已通过" if approve else "已驳回"
+    exc_new_status = "已补卡通过" if approve else "已驳回"
+    with db.db() as conn:
+        r = conn.execute("SELECT * FROM attendance_makeup_requests WHERE id=?", (request_id,)).fetchone()
+        if r is None:
+            return {"ok": False, "msg": "补卡申请不存在。"}
+        req = dict(r)
+        required_role = req.get("required_role") or "科主任"
+        _scope_err = _require_approver_actor(required_role)[1]
+        if _scope_err:
+            return _scope_err
+        if req["status"] != "待审核":
+            return {"ok": False, "msg": "重复审批被拒绝：该补卡申请已处理（当前状态：%s）。" % req["status"]}
+        er = conn.execute("SELECT e.*, p.name, p.category FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?",
+                          (req["exception_id"],)).fetchone()
+        if er is None:
+            return {"ok": False, "msg": "关联考勤异常不存在。"}
+        exc = dict(er)
+        if exc["person_id"] != req["person_id"]:
+            return {"ok": False, "msg": "申请人与考勤异常归属不一致，禁止审批。"}
+        if exc["status"] != "待处理":
+            return {"ok": False, "msg": "重复处理被拒绝：关联异常已处理（当前状态：%s）。" % exc["status"]}
+        now = db.now_str()
+        handler_label = db.actor_display(actor)
+        conn.execute(
+            "UPDATE attendance_makeup_requests SET status=?, reviewer_id=?, reviewer_name=?, reviewer_account=?, reviewer_role=?, "
+            "review_opinion=?, reviewed_at=?, updated_at=? WHERE id=? AND status='待审核'",
+            (req_new_status, actor["person_id"], actor.get("name") or "", actor.get("account") or "",
+             actor.get("role") or "", opinion, now, now, request_id))
+        if conn.execute("SELECT changes()").fetchone()[0] == 0:
+            return {"ok": False, "msg": "重复审批被拒绝：该补卡申请已被处理。"}
+        conn.execute("UPDATE attendance_exceptions SET status=?, handler=?, opinion=?, handled_at=? WHERE id=? AND status='待处理'",
+                     (exc_new_status, handler_label, opinion, now, req["exception_id"]))
+        proxy_txt = ""
+        if int(req.get("is_proxy") or 0) == 1:
+            proxy_txt = "；代办人：%s（ID=%s，账号=%s，角色=%s），代办理由：%s，代办时间：%s" % (
+                req.get("proxy_by_name"), req.get("proxy_by_id"), req.get("proxy_by_account"), req.get("proxy_by_role"),
+                req.get("proxy_reason"), req.get("proxy_at"))
+        db.add_log(handler_label, "考勤", "补卡申请审批（通过）" if approve else "补卡申请审批（驳回）",
+                   target="补卡申请 #%d · %s %s 漏打卡" % (request_id, req.get("applicant_name") or exc["name"], rules.fmt_md(req["work_date"])),
+                   old_value="待审核（异常扣 %d 分）" % int(exc.get("penalty") or 0),
+                   new_value=("已通过 → 已补卡通过（扣分取消）" if approve else "已驳回 → 维持扣 %d 分" % int(exc.get("penalty") or 0)),
+                   reason=opinion,
+                   detail="申请人：%s（ID=%s，账号=%s，类别=%s）；补卡时间：%s；证明材料：%s；申请人原因：%s；审核人：%s（ID=%s，账号=%s，角色=%s）%s" % (
+                       req.get("applicant_name") or exc["name"], req.get("applicant_id"), req.get("applicant_account"),
+                       req.get("applicant_role"), req.get("punch_time"), req.get("proof_info"), req.get("reason"),
+                       actor.get("name"), actor.get("person_id"), actor.get("account"), actor.get("role"), proxy_txt),
+                   conn=conn)
+    _refresh_perf_for_date(req["work_date"], req["person_id"])
+    return {"ok": True, "status": req_new_status, "exception_status": exc_new_status,
+            "request_id": request_id, "opinion": opinion}
 
 
 # ---------------------------------------------------------------------------
@@ -1050,8 +1295,10 @@ def parse_punch_ledger(filename, data):
 
 def import_punch_ledger(filename, data, operator, remark=""):
     """上传并导入 Word/Excel/PDF 打卡台账：逐条校验写入 attendance_punches、即时判定并留痕。"""
-    if operator not in ("科主任", "护士长"):
+    actor, _err = _require_approver_actor()
+    if _err:
         return {"ok": False, "msg": "打卡台账上传由审核人（科主任 / 护士长）办理。"}
+    operator = db.actor_display(actor)
     pr = parse_punch_ledger(filename, data)
     if not pr.get("ok"):
         return pr
@@ -1100,6 +1347,10 @@ def list_backup_callins(month=None):
 
 def record_backup_callin(person_id, work_date, operator, clock_in="08:00", clock_out="16:00", remark=""):
     """备班被呼叫返岗：核验当日备班名单后写入到岗记录（考勤日表 + 打卡），生成「备班返岗」异常项供人工核销。"""
+    actor, _err = _require_approver_actor()
+    if _err:
+        return _err
+    operator = db.actor_display(actor)
     person = db.get_person(person_id)
     if person is None or person.get("category") != "护士":
         return {"ok": False, "msg": "备班返岗仅适用于护士。"}
@@ -1146,21 +1397,31 @@ def record_backup_callin(person_id, work_date, operator, clock_in="08:00", clock
 
 
 def handle_backup_callin(exc_id, opinion, operator):
-    """备班返岗到岗记录人工核销（异常项核销留痕）。"""
+    """备班返岗到岗记录人工核销（异常项核销留痕；服务端校验真实身份与归口）。"""
+    actor, _err = _require_approver_actor()
+    if _err:
+        return _err
     opinion = (opinion or "").strip()
     if not opinion:
         return {"ok": False, "msg": "请填写核销备注/理由。"}
     with db.db() as conn:
-        r = conn.execute("SELECT e.*, p.name FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?", (exc_id,)).fetchone()
+        r = conn.execute("SELECT e.*, p.name, p.category FROM attendance_exceptions e JOIN persons p ON p.id=e.person_id WHERE e.id=?", (exc_id,)).fetchone()
         if r is None:
             return {"ok": False, "msg": "异常记录不存在。"}
         e = dict(r)
+        _scope_err = _require_approver_actor(required_role_for_person(e))[1]
+        if _scope_err:
+            return _scope_err
         if e["exc_type"] != "备班返岗":
-            return {"ok": False, "msg": "仅「备班返岗」异常可做人工核销。"}
+            return {"ok": False, "msg": "异常类型不匹配：仅「备班返岗」异常可做人工核销。"}
         if e["status"] != "待处理":
-            return {"ok": False, "msg": "该记录已处理（当前状态：%s）。" % e["status"]}
+            return {"ok": False, "msg": "重复处理被拒绝：该记录已处理（当前状态：%s）。" % e["status"]}
+        handler_label = db.actor_display(actor)
         conn.execute("UPDATE attendance_exceptions SET status='已核销', handler=?, opinion=?, handled_at=? WHERE id=?",
-                     (operator, opinion, db.now_str(), exc_id))
-        db.add_log(operator, "考勤", "备班返岗异常人工核销", target="%s %s 备班返岗" % (e["name"], rules.fmt_md(e["work_date"])),
-                   old_value="待处理", new_value="已核销", reason=opinion, conn=conn)
+                     (handler_label, opinion, db.now_str(), exc_id))
+        db.add_log(handler_label, "考勤", "备班返岗异常人工核销", target="%s %s 备班返岗" % (e["name"], rules.fmt_md(e["work_date"])),
+                   old_value="待处理", new_value="已核销", reason=opinion,
+                   detail="操作账号 ID=%s 账号=%s 姓名=%s 角色=%s" % (
+                       actor.get("person_id"), actor.get("account"), actor.get("name"), actor.get("role")),
+                   conn=conn)
     return {"ok": True}

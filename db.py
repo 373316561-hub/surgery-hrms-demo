@@ -3,6 +3,7 @@
 import os
 import sqlite3
 import calendar
+import contextvars
 from datetime import date, datetime, timedelta
 from contextlib import contextmanager
 
@@ -44,7 +45,14 @@ CREATE TABLE IF NOT EXISTS preplan_conditions (
     created_at TEXT,
     revoked_by TEXT DEFAULT '',
     revoked_at TEXT DEFAULT '',
-    revoke_reason TEXT DEFAULT ''
+    revoke_reason TEXT DEFAULT '',
+    is_proxy INTEGER DEFAULT 0,
+    proxy_by_id INTEGER DEFAULT 0,
+    proxy_by_name TEXT DEFAULT '',
+    proxy_by_account TEXT DEFAULT '',
+    proxy_by_role TEXT DEFAULT '',
+    proxy_reason TEXT DEFAULT '',
+    proxy_at TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS rule_config (
     cfg_key TEXT PRIMARY KEY,
@@ -116,7 +124,14 @@ CREATE TABLE IF NOT EXISTS leave_requests (
     required_role TEXT DEFAULT '',
     reviewer TEXT DEFAULT '',
     review_opinion TEXT DEFAULT '',
-    reviewed_at TEXT DEFAULT ''
+    reviewed_at TEXT DEFAULT '',
+    is_proxy INTEGER DEFAULT 0,
+    proxy_by_id INTEGER DEFAULT 0,
+    proxy_by_name TEXT DEFAULT '',
+    proxy_by_account TEXT DEFAULT '',
+    proxy_by_role TEXT DEFAULT '',
+    proxy_reason TEXT DEFAULT '',
+    proxy_at TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS substitution_gaps (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -155,7 +170,14 @@ CREATE TABLE IF NOT EXISTS general_requests (
     review_opinion TEXT DEFAULT '',
     reviewed_at TEXT DEFAULT '',
     created_at TEXT,
-    operator TEXT DEFAULT ''
+    operator TEXT DEFAULT '',
+    is_proxy INTEGER DEFAULT 0,
+    proxy_by_id INTEGER DEFAULT 0,
+    proxy_by_name TEXT DEFAULT '',
+    proxy_by_account TEXT DEFAULT '',
+    proxy_by_role TEXT DEFAULT '',
+    proxy_reason TEXT DEFAULT '',
+    proxy_at TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS bw_periods (
     period_key TEXT PRIMARY KEY,
@@ -218,6 +240,39 @@ CREATE TABLE IF NOT EXISTS attendance_exceptions (
     handled_at TEXT DEFAULT '',
     created_at TEXT
 );
+CREATE TABLE IF NOT EXISTS attendance_makeup_requests (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    exception_id INTEGER NOT NULL,
+    person_id INTEGER NOT NULL,
+    work_date TEXT NOT NULL,
+    exc_type TEXT DEFAULT '漏打卡',
+    punch_time TEXT DEFAULT '',
+    reason TEXT DEFAULT '',
+    proof_info TEXT DEFAULT '',
+    required_role TEXT DEFAULT '',
+    status TEXT DEFAULT '待审核',
+    applicant_id INTEGER DEFAULT 0,
+    applicant_name TEXT DEFAULT '',
+    applicant_account TEXT DEFAULT '',
+    applicant_role TEXT DEFAULT '',
+    is_proxy INTEGER DEFAULT 0,
+    proxy_by_id INTEGER DEFAULT 0,
+    proxy_by_name TEXT DEFAULT '',
+    proxy_by_account TEXT DEFAULT '',
+    proxy_by_role TEXT DEFAULT '',
+    proxy_reason TEXT DEFAULT '',
+    proxy_at TEXT DEFAULT '',
+    reviewer_id INTEGER DEFAULT 0,
+    reviewer_name TEXT DEFAULT '',
+    reviewer_account TEXT DEFAULT '',
+    reviewer_role TEXT DEFAULT '',
+    review_opinion TEXT DEFAULT '',
+    reviewed_at TEXT DEFAULT '',
+    created_at TEXT,
+    updated_at TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_makeup_pending_exc ON attendance_makeup_requests(exception_id) WHERE status='待审核';
+CREATE INDEX IF NOT EXISTS idx_makeup_person ON attendance_makeup_requests(person_id);
 CREATE TABLE IF NOT EXISTS performance_records (
     month TEXT NOT NULL,
     person_id INTEGER NOT NULL,
@@ -590,7 +645,11 @@ CREATE TABLE IF NOT EXISTS audit_logs (
     new_value TEXT DEFAULT '',
     forced INTEGER DEFAULT 0,
     reason TEXT DEFAULT '',
-    detail TEXT DEFAULT ''
+    detail TEXT DEFAULT '',
+    actor_person_id INTEGER DEFAULT 0,
+    actor_account TEXT DEFAULT '',
+    actor_name TEXT DEFAULT '',
+    actor_role TEXT DEFAULT ''
 );
 CREATE TABLE IF NOT EXISTS bw_confirmations (
     period_key TEXT NOT NULL,
@@ -830,11 +889,110 @@ def rows_to_dicts(rows):
     return [dict(r) for r in rows]
 
 
+# ---------------------------------------------------------------------------
+# v0.59：服务端真实登录身份上下文（登录时由 app 写入；业务函数不得信任可伪造的角色字符串）
+# ---------------------------------------------------------------------------
+_ACTOR_CTX = contextvars.ContextVar("hrms_actor", default=None)
+AUTHORIZED_PROXY_ROLES = ("科主任", "护士长")
+
+
+def actor_role_for_person(person):
+    if not person:
+        return ""
+    if int(person.get("is_approver") or 0) == 1:
+        if person.get("name") == "陈志远":
+            return "科主任"
+        if person.get("name") == "吴雅芳":
+            return "护士长"
+        return "审核人"
+    return person.get("category") or ""
+
+
+def make_actor(person):
+    if not person:
+        return None
+    return {
+        "person_id": int(person["id"]),
+        "account": person.get("account") or "",
+        "name": person.get("name") or "",
+        "role": actor_role_for_person(person),
+        "category": person.get("category") or "",
+        "is_approver": int(person.get("is_approver") or 0) == 1,
+        "title": person.get("title") or "",
+    }
+
+
+def set_actor_by_person_id(person_id):
+    """由服务端登录态调用：按人员 ID 从数据库加载可信身份写入当前上下文。"""
+    try:
+        p = get_person(int(person_id or 0))
+    except Exception:
+        p = None
+    actor = make_actor(p) if p else None
+    _ACTOR_CTX.set(actor)
+    return actor
+
+
+def set_actor_by_name(name):
+    """测试/服务端辅助：按姓名加载可信身份（必须以数据库档案为准，不可任意伪造角色）。"""
+    p = get_person_by_name(name)
+    actor = make_actor(p) if p else None
+    _ACTOR_CTX.set(actor)
+    return actor
+
+
+def get_current_actor():
+    return _ACTOR_CTX.get()
+
+
+def clear_actor():
+    _ACTOR_CTX.set(None)
+
+
+def actor_display(actor=None):
+    a = actor if actor is not None else get_current_actor()
+    if not a:
+        return "系统"
+    if a.get("role") in ("科主任", "护士长"):
+        return a.get("role")
+    return a.get("name") or a.get("role") or "系统"
+
+
+def require_actor():
+    a = get_current_actor()
+    if not a or not a.get("person_id"):
+        return None, {"ok": False, "msg": "未检测到有效登录身份，请先登录后再操作。"}
+    return a, None
+
+
+def authorize_submission(target_person_id, proxy_reason="", allow_proxy=True):
+    """提交类业务（请假 / 外出 / 补卡 / 排班前登记）服务端身份校验：
+    普通员工仅可为本人提交；科主任 / 护士长作为明确授权的负责人/代办角色可代办，但必须填写代办理由。"""
+    actor, err = require_actor()
+    if err:
+        return None, None, err
+    target = get_person(int(target_person_id or 0))
+    if target is None:
+        return actor, None, {"ok": False, "msg": "申请人不存在。"}
+    if int(actor["person_id"]) == int(target["id"]):
+        return actor, target, None
+    if (not allow_proxy) or (not actor.get("is_approver")) or (actor.get("role") not in AUTHORIZED_PROXY_ROLES):
+        return actor, target, {"ok": False, "msg": "普通员工只能为本人提交申请；代办仅限授权的负责人（科主任 / 护士长）并填写代办理由。"}
+    pr = (proxy_reason or "").strip()
+    if not pr:
+        return actor, target, {"ok": False, "msg": "为他人代办必须填写代办理由。"}
+    return actor, target, None
+
+
 def add_log(operator, module, action, target="", old_value="", new_value="", forced=0, reason="", detail="", conn=None):
-    sql = ("INSERT INTO audit_logs (ts, operator, module, action, target, old_value, new_value, forced, reason, detail) "
-           "VALUES (?,?,?,?,?,?,?,?,?,?)")
-    args = (now_str(), operator or "系统", module, action, target or "", str(old_value) if old_value is not None else "",
-            str(new_value) if new_value is not None else "", 1 if forced else 0, reason or "", detail or "")
+    actor = get_current_actor() or {}
+    sql = ("INSERT INTO audit_logs (ts, operator, module, action, target, old_value, new_value, forced, reason, detail, "
+           "actor_person_id, actor_account, actor_name, actor_role) "
+           "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
+    args = (now_str(), operator or actor.get("name") or "系统", module, action, target or "",
+            str(old_value) if old_value is not None else "", str(new_value) if new_value is not None else "",
+            1 if forced else 0, reason or "", detail or "",
+            int(actor.get("person_id") or 0), actor.get("account") or "", actor.get("name") or "", actor.get("role") or "")
     if conn is not None:
         conn.execute(sql, args)
     else:
@@ -916,6 +1074,23 @@ TITLE_DATE_MAP = {
 
 def _migrate_schema(conn):
     """兼容旧库：对既有表缺失的新列执行 ALTER TABLE 补列（幂等）。"""
+    # v0.59：代申请（proxy）字段、补卡申请表、审计日志真实身份字段
+    _proxy_cols = [("is_proxy", "INTEGER DEFAULT 0"), ("proxy_by_id", "INTEGER DEFAULT 0"),
+                   ("proxy_by_name", "TEXT DEFAULT ''"), ("proxy_by_account", "TEXT DEFAULT ''"),
+                   ("proxy_by_role", "TEXT DEFAULT ''"), ("proxy_reason", "TEXT DEFAULT ''"),
+                   ("proxy_at", "TEXT DEFAULT ''")]
+    for _tbl in ("leave_requests", "general_requests", "preplan_conditions"):
+        _cols = _table_columns(conn, _tbl)
+        if _cols:
+            for col, ddl in _proxy_cols:
+                if col not in _cols:
+                    conn.execute("ALTER TABLE %s ADD COLUMN %s %s" % (_tbl, col, ddl))
+    _cols = _table_columns(conn, "audit_logs")
+    if _cols:
+        for col, ddl in [("actor_person_id", "INTEGER DEFAULT 0"), ("actor_account", "TEXT DEFAULT ''"),
+                         ("actor_name", "TEXT DEFAULT ''"), ("actor_role", "TEXT DEFAULT ''")]:
+            if col not in _cols:
+                conn.execute("ALTER TABLE audit_logs ADD COLUMN %s %s" % (col, ddl))
     cols = _table_columns(conn, "leave_requests")
     for col, ddl in [("notice_days", "INTEGER DEFAULT 0"), ("advance_ok", "INTEGER DEFAULT 1"),
                      ("required_role", "TEXT DEFAULT ''"), ("reviewer", "TEXT DEFAULT ''"),
