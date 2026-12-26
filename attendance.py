@@ -265,11 +265,23 @@ def _sync_day_exceptions(person_id, work_date, daily, operator="系统", month=N
     return {"added": added, "cleared": cleared}
 
 
+def _sched_info(conn, month, person_id, work_date):
+    """v0.58 统一考勤排班基准：智能双周 ss_rows > 历史双周已发布 bw_rows > 历史月度 schedule_rows。
+    返回 {shift, group_name, source, kind, key}；group_name 用于替班跨组时显示替班人实际组别。"""
+    try:
+        return sch.unified_schedule_entry(person_id, work_date)
+    except Exception:
+        r = conn.execute("SELECT shift, group_name FROM schedule_rows WHERE person_id=? AND work_date=? ORDER BY id DESC LIMIT 1",
+                         (person_id, work_date)).fetchone()
+        if r:
+            return {"shift": r["shift"] or "", "group_name": r["group_name"] or "", "source": "排班",
+                    "kind": "schedule_rows", "key": "", "am": "", "pm": "", "night": ""}
+        return {"shift": "", "group_name": "", "source": "无排班", "kind": "none", "key": "", "am": "", "pm": "", "night": ""}
+
+
 def _sched_shift(conn, month, person_id, work_date):
-    """按日期读取排班基准（同时兼容旧月度 key 与新智能排班双周周期 key）。"""
-    r = conn.execute("SELECT shift FROM schedule_rows WHERE person_id=? AND work_date=? ORDER BY id DESC LIMIT 1",
-                     (person_id, work_date)).fetchone()
-    return r["shift"] if r else ""
+    """按日期读取排班基准（兼容旧签名；内部走统一排班源优先级）。"""
+    return (_sched_info(conn, month, person_id, work_date) or {}).get("shift") or ""
 
 
 def _approved_leave(conn, person_id, work_date):
@@ -290,7 +302,10 @@ def judge_day(person_id, work_date, operator="系统"):
     late_th = int(cfg.get("att_late_threshold", 15))
     early_th = int(cfg.get("att_early_threshold", 15))
     with db.db() as conn:
-        shift = _sched_shift(conn, month, person_id, wd)
+        info = _sched_info(conn, month, person_id, wd)
+        shift = info.get("shift") or ""
+        sched_group = info.get("group_name") or ""
+        sched_source = info.get("source") or ""
         pr = conn.execute("SELECT * FROM attendance_punches WHERE person_id=? AND work_date=?", (person_id, wd)).fetchone()
         punch = dict(pr) if pr else {"clock_in": "", "clock_out": ""}
         on_leave = _approved_leave(conn, person_id, wd)
@@ -311,7 +326,9 @@ def judge_day(person_id, work_date, operator="系统"):
                "note": "休息日或无排班，非排班不计", "exc_types": []}
     else:
         res = judge_shift(shift, cin_s, cout_s, late_th, early_th)
+    group_name = sched_group or person.get("group_name") or ""
     daily = {"month": month, "person_id": person_id, "work_date": wd, "shift": shift or "",
+             "group_name": group_name, "sched_source": sched_source,
              "shift_start": _time_label(win[0]) if win else "", "shift_end": _time_label(win[1]) if win else "",
              "clock_in": cin_s, "clock_out": cout_s, "status": res["status"],
              "late_minutes": int(res["late_minutes"]), "early_minutes": int(res["early_minutes"]),
@@ -319,12 +336,12 @@ def judge_day(person_id, work_date, operator="系统"):
     now = db.now_str()
     with db.db() as conn:
         conn.execute(
-            "INSERT INTO attendance_daily (month, person_id, work_date, shift, shift_start, shift_end, clock_in, clock_out, status, late_minutes, early_minutes, note, updated_at) "
-            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?) "
-            "ON CONFLICT(person_id, work_date) DO UPDATE SET month=excluded.month, shift=excluded.shift, shift_start=excluded.shift_start, "
+            "INSERT INTO attendance_daily (month, person_id, work_date, shift, group_name, shift_start, shift_end, clock_in, clock_out, status, late_minutes, early_minutes, note, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?) "
+            "ON CONFLICT(person_id, work_date) DO UPDATE SET month=excluded.month, shift=excluded.shift, group_name=excluded.group_name, shift_start=excluded.shift_start, "
             "shift_end=excluded.shift_end, clock_in=excluded.clock_in, clock_out=excluded.clock_out, status=excluded.status, "
             "late_minutes=excluded.late_minutes, early_minutes=excluded.early_minutes, note=excluded.note, updated_at=excluded.updated_at",
-            (month, person_id, wd, daily["shift"], daily["shift_start"], daily["shift_end"], cin_s, cout_s,
+            (month, person_id, wd, daily["shift"], daily["group_name"], daily["shift_start"], daily["shift_end"], cin_s, cout_s,
              daily["status"], daily["late_minutes"], daily["early_minutes"], daily["note"], now))
     ch = _sync_day_exceptions(person_id, wd, daily, operator=operator, month=month)
     daily["_changes"] = ch
@@ -332,8 +349,12 @@ def judge_day(person_id, work_date, operator="系统"):
 
 
 def get_daily_records(month, person_id=None, status=None):
-    sql = ("SELECT d.*, p.name AS person_name, p.category, p.title, p.group_name FROM attendance_daily d "
-           "JOIN persons p ON p.id=d.person_id WHERE d.month=?")
+    """考勤判定表读取：组别优先取当日排班基准组别（替班跨组时显示替班人实际组别），缺省回落人员档案组别。"""
+    sql = ("SELECT d.id, d.month, d.person_id, d.work_date, d.shift, "
+           "COALESCE(NULLIF(d.group_name, ''), p.group_name) AS group_name, "
+           "d.shift_start, d.shift_end, d.clock_in, d.clock_out, d.status, d.late_minutes, d.early_minutes, "
+           "d.note, d.updated_at, p.name AS person_name, p.category, p.title "
+           "FROM attendance_daily d JOIN persons p ON p.id=d.person_id WHERE d.month=?")
     args = [month]
     if person_id:
         sql += " AND d.person_id=?"
@@ -412,7 +433,26 @@ def seed_month_punches(month, operator="系统初始化", log=False):
                 if nxt_s[:7] == month:
                     conn.execute("UPDATE schedule_rows SET shift='休' WHERE month=? AND person_id=? AND work_date=?",
                                  (month, xu["id"], nxt_s))
+                # v0.58：与已发布历史双周正式排班保持一致（考勤优先读取双周源）
+                try:
+                    import biweek as _bw
+                    for _ds, _sh, _m in ((xu_date, "N", month), (nxt_s, "休", nxt_s[:7])):
+                        _pk = _bw.period_key_for(db.parse_date(_ds))
+                        conn.execute("UPDATE bw_rows SET shift=? WHERE period_key=? AND person_id=? AND work_date=?",
+                                     (_sh, _pk, xu["id"], _ds))
+                except Exception:
+                    pass
         rows = sch.get_month_rows(month)
+    # v0.58：预置演示数据中已发布历史双周排班与月度基线保持一致（考勤优先读取双周源，避免演示夜班/基线错位）
+    try:
+        with db.db() as conn:
+            for _r in rows:
+                conn.execute(
+                    "UPDATE bw_rows SET shift=?, group_name=? WHERE person_id=? AND work_date=? "
+                    "AND period_key IN (SELECT period_key FROM bw_periods WHERE status='已发布')",
+                    (_r["shift"], _r.get("group_name") or "", _r["person_id"], _r["work_date"]))
+    except Exception:
+        pass
     shift_map = {(r["person_id"], r["work_date"]): r["shift"] for r in rows}
     # 预埋异常日期：首个「手术日」/首个「P」日（≤today）
     p_zh = next((p for p in persons if p["name"] == "赵子豪"), None)
@@ -546,24 +586,48 @@ def simulate_punch(person_id, work_date, clock_in_hhmm, clock_out_hhmm, operator
 
 
 def rejudge_month(month, operator="系统", log=False):
-    """按当前阈值重判当月已有打卡/日表的日期（不新增打卡），同步异常。"""
+    """按当前阈值重判周期/月份已有打卡/日表的日期（不新增打卡），同步异常。
+    兼容双周周期 key（YYYY-MM-DD）与历史自然月（YYYY-MM）；排班基准统一走 scheduler.schedule_rows_for_key。"""
     today = date.today()
+    month = str(month or "")
     dates = set()
+    is_period = False
+    try:
+        import biweek as _bw
+        is_period = _bw.is_valid_period_key(month)
+    except Exception:
+        is_period = False
     with db.db() as conn:
-        for r in conn.execute("SELECT DISTINCT work_date FROM attendance_daily WHERE month=?", (month,)).fetchall():
-            dates.add(r["work_date"])
-        for r in conn.execute("SELECT DISTINCT work_date FROM attendance_punches WHERE substr(work_date,1,7)=?", (month,)).fetchall():
-            dates.add(r["work_date"])
+        if is_period:
+            pds = _bw.period_dates(month)
+            start, end = pds[0], pds[-1]
+            for r in conn.execute("SELECT DISTINCT work_date FROM attendance_daily WHERE work_date BETWEEN ? AND ?", (start, end)).fetchall():
+                dates.add(r["work_date"])
+            for r in conn.execute("SELECT DISTINCT work_date FROM attendance_punches WHERE work_date BETWEEN ? AND ?", (start, end)).fetchall():
+                dates.add(r["work_date"])
+        else:
+            for r in conn.execute("SELECT DISTINCT work_date FROM attendance_daily WHERE month=?", (month,)).fetchall():
+                dates.add(r["work_date"])
+            for r in conn.execute("SELECT DISTINCT work_date FROM attendance_punches WHERE substr(work_date,1,7)=?", (month,)).fetchall():
+                dates.add(r["work_date"])
         ids = [r["id"] for r in conn.execute("SELECT id FROM persons").fetchall()]
     if not dates:
-        dates = set(r["work_date"] for r in sch.get_month_rows(month))
-        dates = set(d for d in dates if d <= today.isoformat())
+        try:
+            rows = sch.schedule_rows_for_key(month)
+        except Exception:
+            rows = sch.get_month_rows(month)
+        dates = set(r["work_date"] for r in rows if r["work_date"] <= today.isoformat())
     for ds in sorted(dates):
         for pid in ids:
             judge_day(pid, ds, operator=operator)
     with db.db() as conn:
-        total = conn.execute("SELECT COUNT(*) FROM attendance_daily WHERE month=?", (month,)).fetchone()[0]
-        pend = conn.execute("SELECT COUNT(*) FROM attendance_exceptions WHERE substr(work_date,1,7)=? AND status='待处理'", (month,)).fetchone()[0]
+        if is_period:
+            pds = _bw.period_dates(month)
+            total = conn.execute("SELECT COUNT(*) FROM attendance_daily WHERE work_date BETWEEN ? AND ?", (pds[0], pds[-1])).fetchone()[0]
+            pend = conn.execute("SELECT COUNT(*) FROM attendance_exceptions WHERE work_date BETWEEN ? AND ? AND status='待处理'", (pds[0], pds[-1])).fetchone()[0]
+        else:
+            total = conn.execute("SELECT COUNT(*) FROM attendance_daily WHERE month=?", (month,)).fetchone()[0]
+            pend = conn.execute("SELECT COUNT(*) FROM attendance_exceptions WHERE substr(work_date,1,7)=? AND status='待处理'", (month,)).fetchone()[0]
     cfg = rules.get_config()
     if log:
         db.add_log(operator, "考勤", "考勤判定重算", target="%s 考勤" % month,
@@ -571,6 +635,55 @@ def rejudge_month(month, operator="系统", log=False):
                    detail="按当前阈值重判：上班迟到阈值 %s 分钟；早退阈值 %s 分钟" % (
                        cfg.get("att_late_threshold", 15), cfg.get("att_early_threshold", 15)))
     return {"ok": True, "total": total, "exceptions": pend}
+
+
+def rejudge_substitution(gap_date, person_ids, operator="系统"):
+    """v0.58 替班确认后显式重判请假人与替班人双方考勤：
+    - 双方均按最新正式排班基准重新判定班次、组别、应上/下班时段；
+    - 同步异常记录（待处理异常按新判定转为已重算消除或新增，不删除历史审计）；
+    - 失败时返回明确错误并写入失败日志（由调用方保留可追踪状态）。"""
+    wd = db.parse_date(gap_date).isoformat()
+    ids = []
+    for pid in person_ids or []:
+        if pid is not None and pid not in ids:
+            ids.append(pid)
+    names = {}
+    for pid in ids:
+        p = db.get_person(pid)
+        names[pid] = p["name"] if p else ("#%s" % pid)
+    results = {}
+    errors = []
+    for pid in ids:
+        try:
+            d = judge_day(pid, wd, operator=operator)
+            if d is None:
+                errors.append((pid, "人员不存在或判定返回空"))
+            else:
+                results[pid] = d
+                try:
+                    import performance as _perf
+                    if hasattr(_perf, "refresh_attendance_for_date"):
+                        _perf.refresh_attendance_for_date(wd, pid)
+                except Exception:
+                    pass
+        except Exception as e:
+            errors.append((pid, str(e)))
+    if errors:
+        msg = "；".join("%s：%s" % (names.get(pid, pid), err) for pid, err in errors)
+        try:
+            db.add_log(operator, "考勤", "替班考勤重判失败", target="%s %s" % (wd, "、".join(names.values())),
+                       new_value="失败", detail=msg)
+        except Exception:
+            pass
+        return {"ok": False, "msg": "替班考勤重判失败：%s" % msg, "results": results, "errors": errors}
+    summary = "；".join("%s：%s（班次 %s / 组别 %s / %s）" % (
+        names.get(pid, pid), (results[pid].get("status") or ""), (results[pid].get("shift") or "—"),
+        (results[pid].get("group_name") or "—"),
+        (("%s–%s" % (results[pid].get("shift_start") or "", results[pid].get("shift_end") or "")) if (results[pid].get("shift_start") or results[pid].get("shift_end")) else "无需打卡/无时段"))
+        for pid in ids if pid in results)
+    db.add_log(operator, "考勤", "替班考勤重判", target="%s %s" % (wd, "、".join(names.values())),
+               new_value="双方考勤已按最新正式排班重判", detail=summary + "；历史异常按规则重算（不删除审计记录）")
+    return {"ok": True, "results": results, "msg": summary}
 
 
 # ---------------------------------------------------------------------------
@@ -582,13 +695,22 @@ def effective_penalty(exc):
     return 0
 
 
-def list_exceptions(month=None):
+def list_exceptions(month=None, start_date=None, end_date=None):
     sql = ("SELECT e.*, p.name AS person_name, p.category, p.group_name FROM attendance_exceptions e "
            "JOIN persons p ON p.id = e.person_id")
     args = []
+    conds = []
     if month:
-        sql += " WHERE substr(e.work_date, 1, 7) = ?"
+        conds.append("substr(e.work_date, 1, 7) = ?")
         args.append(month)
+    if start_date:
+        conds.append("e.work_date >= ?")
+        args.append(str(start_date)[:10])
+    if end_date:
+        conds.append("e.work_date <= ?")
+        args.append(str(end_date)[:10])
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
     sql += " ORDER BY e.work_date DESC, e.id DESC"
     with db.db() as conn:
         rows = db.rows_to_dicts(conn.execute(sql, args).fetchall())
@@ -600,7 +722,10 @@ def list_exceptions(month=None):
 def get_attendance_stats(month):
     """自动统计某月每人：出勤班次、夜班工时、加班工时（按周 >40h）、调休换算（加班小时/8）。"""
     persons = db.get_persons()
-    rows = sch.get_month_rows(month)
+    try:
+        rows = sch.schedule_rows_for_key(month)
+    except Exception:
+        rows = sch.get_month_rows(month)
     by_pid = {}
     for r in rows:
         by_pid.setdefault(r["person_id"], []).append(r)

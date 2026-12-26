@@ -555,6 +555,7 @@ CREATE TABLE IF NOT EXISTS attendance_daily (
     person_id INTEGER NOT NULL,
     work_date TEXT NOT NULL,
     shift TEXT DEFAULT '',
+    group_name TEXT DEFAULT '',
     shift_start TEXT DEFAULT '',
     shift_end TEXT DEFAULT '',
     clock_in TEXT DEFAULT '',
@@ -956,6 +957,13 @@ def _migrate_schema(conn):
                 conn.execute("UPDATE %s SET shift='病房夜班·二线' WHERE shift='二线'" % _tbl)
         except Exception:
             pass
+    # v0.58：考勤日表记录排班基准组别（替班跨组时显示替班人实际组别；已有库幂等加列）
+    try:
+        cols_ad = _table_columns(conn, "attendance_daily")
+        if cols_ad and "group_name" not in cols_ad:
+            conn.execute("ALTER TABLE attendance_daily ADD COLUMN group_name TEXT DEFAULT ''")
+    except Exception:
+        pass
     # v0.50：绩效指标人工调整标记列（已有库幂等加列；新表由 SCHEMA_SQL 创建）
     try:
         cols_pf = _table_columns(conn, "performance_records")

@@ -235,6 +235,301 @@ def rows_lookup(rows):
     return {(r["person_id"], r["work_date"]): r for r in rows}
 
 
+# ---------------------------------------------------------------------------
+# v0.58：统一排班读取入口（智能双周 / 历史双周 / 历史月度）
+# 优先级：智能双周 ss_rows（含旧智能月） > 历史双周已发布 bw_rows > 历史月度 schedule_rows
+# ---------------------------------------------------------------------------
+def _is_period_key(key):
+    try:
+        import biweek
+        return biweek.is_valid_period_key(str(key))
+    except Exception:
+        return False
+
+
+def _period_key_for_date(ds):
+    import biweek
+    return biweek.period_key_for(db.parse_date(ds))
+
+
+def _period_dates_str(pk):
+    import biweek
+    return biweek.period_dates(pk)
+
+
+def _smart_rows_for_key(key):
+    """按智能排班 ss_rows 上午/下午/夜间有效格子展开为统一排班行（含不可排班覆盖）。"""
+    try:
+        import smart_schedule as ss
+    except Exception:
+        return []
+    with db.db() as conn:
+        raw = db.rows_to_dicts(conn.execute(
+            "SELECT * FROM ss_rows WHERE month=? ORDER BY work_date, person_id", (key,)).fetchall())
+    if not raw:
+        return []
+    cells = {}
+    for r in raw:
+        cells[(r["person_id"], r["work_date"])] = {
+            "am": r.get("am_code") or "", "pm": r.get("pm_code") or "",
+            "night": r.get("night_code") or "", "main": r.get("main_shift") or "",
+            "group_name": r.get("group_name") or "", "month": key,
+        }
+    try:
+        amap = ss.availability_map(key)
+    except Exception:
+        amap = {}
+    dates = []
+    try:
+        dates = [d.isoformat() if hasattr(d, "isoformat") else str(d) for d in ss.month_dates(key)]
+    except Exception:
+        dates = sorted(set(r["work_date"] for r in raw))
+    rows = []
+    for p in db.get_persons():
+        if p.get("status") != "在岗":
+            continue
+        pid = p["id"]
+        home_group = p.get("group_name") or ""
+        for ds in dates:
+            k = (pid, ds)
+            c = cells.get(k) or {}
+            ae = amap.get(k)
+            try:
+                shift = ss._main_shift_for(p, c, ae)
+            except Exception:
+                shift = "休"
+            if ae is not None:
+                am = pm = night = ""
+                group = c.get("group_name") or home_group
+                shift = "休"
+            else:
+                try:
+                    eff = ss._effective_cell(cells, amap, pid, ds)
+                except Exception:
+                    eff = c
+                am = eff.get("am") or ""
+                pm = eff.get("pm") or ""
+                night = eff.get("night") or ""
+                group = c.get("group_name") or home_group
+            rows.append({"person_id": pid, "work_date": ds, "shift": shift, "group_name": group,
+                         "am": am, "pm": pm, "night": night, "source": "智能双周", "key": key})
+    return rows
+
+
+def _legacy_bw_rows_for_key(key, published_only=True):
+    """历史双周排班 bw_rows 转统一排班行；周期不存在/未发布返回 None，已发布但无行返回 []。"""
+    with db.db() as conn:
+        per = conn.execute("SELECT status FROM bw_periods WHERE period_key=?", (key,)).fetchone()
+        if per is None:
+            return None
+        if published_only and per["status"] != "已发布":
+            return None
+        raw = db.rows_to_dicts(conn.execute(
+            "SELECT * FROM bw_rows WHERE period_key=? ORDER BY work_date, person_id", (key,)).fetchall())
+    out = []
+    for r in raw:
+        out.append({"person_id": r["person_id"], "work_date": r["work_date"],
+                    "shift": r.get("shift") or "休", "group_name": r.get("group_name") or "",
+                    "am": "", "pm": "", "night": "", "source": "双周排班", "key": key})
+    return out
+
+
+def _monthly_rows_for_key(ym):
+    out = []
+    with db.db() as conn:
+        raw = db.rows_to_dicts(conn.execute(
+            "SELECT * FROM schedule_rows WHERE month=? ORDER BY work_date, person_id", (ym,)).fetchall())
+    for r in raw:
+        out.append({"person_id": r["person_id"], "work_date": r["work_date"],
+                    "shift": r.get("shift") or "休", "group_name": r.get("group_name") or "",
+                    "am": "", "pm": "", "night": "", "source": "月度排班", "key": ym})
+    return out
+
+
+def _apply_availability_rows(rows, key):
+    """统一应用不可排班数据（已批准休假/公务外出/排班前登记/支援中/离职）：不错误计入正常出勤。"""
+    if not rows:
+        return rows
+    try:
+        import smart_schedule as ss
+        amap = ss.availability_map(key)
+    except Exception:
+        amap = {}
+    if not amap:
+        return rows
+    out = []
+    for r in rows:
+        if (r["person_id"], r["work_date"]) in amap:
+            r = dict(r)
+            r["shift"] = "休"
+            r["am"] = ""
+            r["pm"] = ""
+            r["night"] = ""
+            r["unavailable"] = True
+        out.append(r)
+    return out
+
+
+def schedule_rows_for_key(key):
+    """统一绩效/统计排班读取入口：接受双周周期 key 或自然月 YYYY-MM。
+    按日期优先级整合：智能双周 ss_rows 有效格子 > 历史双周已发布 bw_rows > 历史月度 schedule_rows。"""
+    key = str(key or "")
+    if _is_period_key(key):
+        with db.db() as conn:
+            n_ss = conn.execute("SELECT COUNT(*) FROM ss_rows WHERE month=?", (key,)).fetchone()[0]
+        if n_ss:
+            return _smart_rows_for_key(key)
+        bw_rows = _legacy_bw_rows_for_key(key, published_only=True)
+        if bw_rows is not None:
+            return _apply_availability_rows(bw_rows, key)
+        return _apply_availability_rows(_monthly_rows_for_key(key), key)
+    if len(key) < 7:
+        return []
+    ym = key[:7]
+    try:
+        dates = [d.isoformat() for d in db.month_dates(ym)]
+    except Exception:
+        return []
+    if not dates:
+        return []
+    # 历史智能月度排班（ss_rows 以自然月 YYYY-MM 存储）：该自然月有智能排班行时优先读取，
+    # 避免与同月双周周期行混用；无自然月智能行时再按日期聚合重叠双周周期。
+    try:
+        with db.db() as conn:
+            n_ss_ym = conn.execute("SELECT COUNT(*) FROM ss_rows WHERE month=?", (ym,)).fetchone()[0]
+        if n_ss_ym:
+            return _smart_rows_for_key(ym)
+    except Exception:
+        pass
+    try:
+        import biweek
+    except Exception:
+        return _apply_availability_rows(_monthly_rows_for_key(ym), ym)
+    start_d = db.parse_date(dates[0]); end_d = db.parse_date(dates[-1])
+    pks = []
+    d = start_d
+    while d <= end_d:
+        pk = biweek.period_key_for(d)
+        if pk not in pks:
+            pks.append(pk)
+        d = db.parse_date(pk) + timedelta(days=14)
+    date_set = set(dates)
+    covered = set()
+    rows_out = []
+    for pk in pks:
+        with db.db() as conn:
+            n_ss = conn.execute("SELECT COUNT(*) FROM ss_rows WHERE month=?", (pk,)).fetchone()[0]
+        if not n_ss:
+            continue
+        pdates = set(biweek.period_dates(pk)) & date_set
+        if not pdates:
+            continue
+        for r in _smart_rows_for_key(pk):
+            if r["work_date"] in date_set:
+                rows_out.append(r)
+        covered.update(pdates)
+    for pk in pks:
+        pdates = set(biweek.period_dates(pk)) & date_set
+        rem = pdates - covered
+        if not rem:
+            continue
+        bw_rows = _legacy_bw_rows_for_key(pk, published_only=True)
+        if bw_rows is None:
+            continue
+        for r in bw_rows:
+            if r["work_date"] in rem:
+                rows_out.append(r)
+        covered.update(rem)
+    rem_dates = date_set - covered
+    if rem_dates:
+        for r in _monthly_rows_for_key(ym):
+            if r["work_date"] in rem_dates:
+                rows_out.append(r)
+    return _apply_availability_rows(rows_out, ym)
+
+
+def unified_schedule_entry(person_id, work_date):
+    """单日单人考勤基准读取：返回 {shift, group_name, source, kind, key, am, pm, night}。"""
+    ds = db.parse_date(work_date).isoformat()
+    pk = _period_key_for_date(ds)
+    ym = ds[:7]
+    person = db.get_person(person_id) or {}
+    home_group = person.get("group_name") or ""
+
+    def _smart_one(key):
+        try:
+            import smart_schedule as ss
+        except Exception:
+            return None
+        with db.db() as conn:
+            row = conn.execute(
+                "SELECT * FROM ss_rows WHERE month=? AND person_id=? AND work_date=? LIMIT 1",
+                (key, person_id, ds)).fetchone()
+            n_key = conn.execute("SELECT COUNT(*) FROM ss_rows WHERE month=?", (key,)).fetchone()[0]
+        if not n_key:
+            return None
+        if row is None:
+            return {"shift": "休", "group_name": home_group, "source": "智能双周", "kind": "smart", "key": key,
+                    "am": "", "pm": "", "night": ""}
+        r = dict(row)
+        c = {"am": r.get("am_code") or "", "pm": r.get("pm_code") or "", "night": r.get("night_code") or "",
+             "main": r.get("main_shift") or "", "group_name": r.get("group_name") or "", "month": key}
+        try:
+            amap = ss.availability_map(key)
+        except Exception:
+            amap = {}
+        ae = amap.get((person_id, ds))
+        if ae is not None:
+            return {"shift": "休", "group_name": c.get("group_name") or home_group, "source": "智能双周",
+                    "kind": "smart", "key": key, "am": "", "pm": "", "night": ""}
+        try:
+            shift = ss._main_shift_for(person, c, None)
+        except Exception:
+            shift = "休"
+        return {"shift": shift, "group_name": c.get("group_name") or home_group, "source": "智能双周",
+                "kind": "smart", "key": key, "am": c.get("am") or "", "pm": c.get("pm") or "",
+                "night": c.get("night") or ""}
+
+    ent = _smart_one(pk)
+    if ent is not None:
+        return ent
+    if ym != pk:
+        ent = _smart_one(ym)
+        if ent is not None:
+            return ent
+    with db.db() as conn:
+        per = conn.execute("SELECT status FROM bw_periods WHERE period_key=?", (pk,)).fetchone()
+        if per is not None and per["status"] == "已发布":
+            r = conn.execute(
+                "SELECT shift, group_name FROM bw_rows WHERE period_key=? AND person_id=? AND work_date=? LIMIT 1",
+                (pk, person_id, ds)).fetchone()
+            if r is not None:
+                return {"shift": r["shift"] or "休", "group_name": r["group_name"] or home_group,
+                        "source": "双周排班", "kind": "legacy_biweek", "key": pk, "am": "", "pm": "", "night": ""}
+            return {"shift": "休", "group_name": home_group, "source": "双周排班", "kind": "legacy_biweek",
+                    "key": pk, "am": "", "pm": "", "night": ""}
+        r = conn.execute(
+            "SELECT shift, group_name FROM schedule_rows WHERE month=? AND person_id=? AND work_date=? ORDER BY id DESC LIMIT 1",
+            (ym, person_id, ds)).fetchone()
+        if r is not None:
+            return {"shift": r["shift"] or "休", "group_name": r["group_name"] or home_group,
+                    "source": "月度排班", "kind": "monthly", "key": ym, "am": "", "pm": "", "night": ""}
+        r = conn.execute(
+            "SELECT shift, group_name FROM schedule_rows WHERE month=? AND person_id=? AND work_date=? ORDER BY id DESC LIMIT 1",
+            (pk, person_id, ds)).fetchone()
+        if r is not None:
+            return {"shift": r["shift"] or "休", "group_name": r["group_name"] or home_group,
+                    "source": "双周排班", "kind": "schedule_rows", "key": pk, "am": "", "pm": "", "night": ""}
+        r = conn.execute(
+            "SELECT shift, group_name FROM schedule_rows WHERE person_id=? AND work_date=? ORDER BY id DESC LIMIT 1",
+            (person_id, ds)).fetchone()
+        if r is not None:
+            return {"shift": r["shift"] or "休", "group_name": r["group_name"] or home_group,
+                    "source": "排班", "kind": "schedule_rows", "key": "", "am": "", "pm": "", "night": ""}
+    return {"shift": "", "group_name": home_group, "source": "无排班", "kind": "none", "key": "",
+            "am": "", "pm": "", "night": ""}
+
+
 def annotate_violations(month, violations, rows=None):
     """根据 schedule_changes 中仍生效的强制记录，为违规标注「已强制」及理由。"""
     if not violations:

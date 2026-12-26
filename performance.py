@@ -21,8 +21,9 @@ FORMULA_TEXT = (
     "医助工作量分 = 10 + 跟台次数×2.0 + 跟诊次数×2.0。"
     "绩效系数 = 1.00 + 0.30×(个人工作量分 − 岗位均值)÷岗位均值 + 0.02×质量加减分 − 0.01×考勤扣分（保留 3 位小数）。"
     "支援中人员：保留基本绩效（系数 1.00）+ 支援补贴（元/月），不按工作量计算。"
-    "手术台次、管床数、病历数、质控分为可复现的月度工作量数据（按人员+月份哈希推导，跨月稳定）；"
-    "门诊量、护理工时、夜班数、跟台/跟诊次数由该月排班自动计算；考勤扣分来自考勤异常（核销/补卡通过后取消）。"
+    "手术台次按已发布排班的实际手术日/手术跟班（跟班）日自动汇总；管床数、病历数、质控分为可复现的月度工作量数据（按人员+月份哈希推导，跨月稳定）；"
+    "门诊量（门诊日×20 人次）、护理工时（早班/小夜/大夜/治疗班等非休班次×8h）、大夜数、治疗班次数、跟台/跟诊次数由已发布排班有效格子（上午/下午/夜间）自动计算；"
+    "休假、外出、支援人员不错误计入正常出勤；考勤扣分来自考勤异常（核销/补卡通过后取消）。"
     "教学分（医生）= 带教规培学员数×2.0 + 授课课时×1.5，计入医生工作量分；"
     "仅主治及以上医师具备规培带教资格（档案中标注，带教规培学员数取档案发展记录，授课课时按当月教学活动主讲/主持场次×每次课时）。"
     "普通会诊分（医生）= 当日「一线」名下登记的普通会诊次数×1.5（白班时段内其他科室发起的普通会诊，计入医生工作量分）。"
@@ -217,21 +218,72 @@ def consult_count_for(doctor_id, month):
         return int(r[0] or 0) if r is not None else 0
 
 
+def _row_tokens(r):
+    """统一排班行映射出的有效格子标记：主班次 + 上午/下午/夜间代码。"""
+    vals = []
+    for k in ("shift", "am", "pm", "night"):
+        v = (r.get(k) or "").strip()
+        if v and v not in vals:
+            vals.append(v)
+    return vals
+
+
 def compute_metrics(person, month, rows, ex_list, teaching_sessions=None):
     cat = person["category"]
     pid = person["id"]
     my_rows = [r for r in rows if r["person_id"] == pid]
+    # 若同一人同日存在多行（理论上不会，统一读取入口已做优先级去重），按日期保留最后一行
+    if len(my_rows) > 1:
+        _by_d = {}
+        for r in my_rows:
+            _by_d[r["work_date"]] = r
+        my_rows = list(_by_d.values())
     seed = workload_seed(person, month)
     m = {}
     if cat == "医生":
-        surgery_days = len([r for r in my_rows if "手术日" in (r["shift"] or "")])
-        clinic_days = len([r for r in my_rows if "门诊日" in (r["shift"] or "")])
+        surgery_dates = set()
+        follow_dates = set()
+        clinic_dates = set()
+        night_dates = set()
+        emerg_dates = set()
+        teaching_dates = set()
+        first_dates = set()
+        for r in my_rows:
+            toks = _row_tokens(r)
+            sh = r.get("shift") or ""
+            am = r.get("am") or ""
+            pm = r.get("pm") or ""
+            night = r.get("night") or ""
+            ds = r["work_date"]
+            if sh in ("跟班", "跟台") or any(x in ("跟班", "跟台") for x in (am, pm, sh)):
+                follow_dates.add(ds)
+            elif "手术日" in sh or "手术日" in (am, pm) or "手术" in (am, pm) or "手术" in sh:
+                surgery_dates.add(ds)
+            if "门诊日" in sh or "门诊" in (am, pm) or "门诊日" in (am, pm):
+                clinic_dates.add(ds)
+            if "教学" in (am, pm, sh):
+                teaching_dates.add(ds)
+            if "一线" in (am, pm, sh):
+                first_dates.add(ds)
+            if night == "夜班" or sh == "夜班":
+                night_dates.add(ds)
+            if night == "急诊" or sh == "急诊":
+                emerg_dates.add(ds)
+        surgery_days = len(surgery_dates)
+        follow_days = len(follow_dates)
+        clinic_days = len(clinic_dates)
+        night_count = len(night_dates | emerg_dates)
         clinic_visits = clinic_days * 20
+        # 手术台次按实际发布排班的手术日 + 手术跟班（跟班）日汇总，不再使用哈希推导
+        surgery_count = surgery_days + follow_days
         m = {
-            "surgery_days": surgery_days, "clinic_days": clinic_days, "clinic_visits": clinic_visits,
-            "surgery_count": seed.get("surgery_count", 0),
+            "surgery_days": surgery_days, "surgery_follow_days": follow_days,
+            "surgery_count": surgery_count,
+            "clinic_days": clinic_days, "clinic_visits": clinic_visits,
             "managed_beds": seed.get("managed_beds", 0),
             "medical_records": seed.get("medical_records", 0),
+            "night_count": night_count, "emergency_count": len(emerg_dates),
+            "teaching_schedule_days": len(teaching_dates), "first_line_days": len(first_dates),
         }
         try:
             tm = teaching_metrics(person, month, teaching_sessions)
@@ -248,19 +300,90 @@ def compute_metrics(person, month, rows, ex_list, teaching_sessions=None):
         score = (m["surgery_count"] * 2.0 + clinic_visits * 0.1 + m["managed_beds"] * 1.5 + m["medical_records"] * 0.5
                  + float(tm.get("teaching_score") or 0.0) + m["consult_score"])
     elif cat == "护士":
-        work = [r for r in my_rows if r["shift"] != "休"]
-        nights = [r for r in work if r["shift"] == "N"]
-        hours = len(work) * rules.SHIFT_WORK_HOURS
+        # 映射：早班(A 班)/小夜(P 班)/大夜(N 班)/治疗班 → 护理工时；大夜 → 夜班数（大夜数）；治疗 → 治疗班次数
+        norm_map = {"A": "A", "早班": "A", "P": "P", "小夜": "P", "N": "N", "大夜": "N",
+                    "治疗": "治疗", "治疗班": "治疗"}
+        def _norm_nurse(r):
+            sh = (r.get("shift") or "").strip()
+            if sh in norm_map:
+                return norm_map[sh]
+            vals = set((r.get("am") or "", r.get("pm") or "", r.get("night") or ""))
+            if "大夜" in vals:
+                return "N"
+            if "小夜" in vals:
+                return "P"
+            if "治疗" in vals or "治疗班" in vals:
+                return "治疗"
+            if "早班" in vals:
+                return "A"
+            return "休"
+        work_codes = []
+        for r in my_rows:
+            code = _norm_nurse(r)
+            if code != "休":
+                work_codes.append(code)
+        mornings = work_codes.count("A")
+        evenings = work_codes.count("P")
+        nights = work_codes.count("N")
+        treatments = work_codes.count("治疗")
+        hours = len(work_codes) * rules.SHIFT_WORK_HOURS
         quality = seed.get("quality_score", 90)
-        m = {"nursing_hours": hours, "shift_count": len(work), "night_count": len(nights), "quality_score": quality}
-        score = hours * 0.5 + len(nights) * 4.0 + quality * 0.4
+        m = {"nursing_hours": hours, "shift_count": len(work_codes), "night_count": nights,
+             "treatment_count": treatments, "evening_count": evenings, "morning_count": mornings,
+             "quality_score": quality}
+        score = hours * 0.5 + nights * 4.0 + quality * 0.4
     else:
-        follow_surgery = len([r for r in my_rows if r["shift"] == "跟台"])
-        follow_clinic = len([r for r in my_rows if r["shift"] == "跟诊"])
-        m = {"follow_surgery": follow_surgery, "follow_clinic": follow_clinic}
+        follow_surgery = 0
+        follow_clinic = 0
+        assist_teaching = 0
+        for r in my_rows:
+            sh = r.get("shift") or ""
+            toks = _row_tokens(r)
+            if sh in ("跟台", "跟班") or any(x in ("跟台", "跟班") for x in toks):
+                follow_surgery += 1
+            elif sh == "跟诊" or "跟诊" in toks:
+                follow_clinic += 1
+            elif sh == "助教" or "助教" in toks:
+                assist_teaching += 1
+        m = {"follow_surgery": follow_surgery, "follow_clinic": follow_clinic, "assist_teaching": assist_teaching}
         score = 10.0 + follow_surgery * 2.0 + follow_clinic * 2.0
     deduction = sum(attendance.effective_penalty(e) for e in ex_list if e["person_id"] == pid)
     return m, round(score, 2), round(quality_adjust(person, month), 2), deduction
+
+
+def _perf_note(cat, m):
+    m = m or {}
+    if cat == "医生":
+        return "排班口径：门诊日 %d 天（门诊量 %d 人次）；手术日 %d 天；跟班 %d 天；手术台次=%d" % (
+            int(m.get("clinic_days") or 0), int(m.get("clinic_visits") or 0),
+            int(m.get("surgery_days") or 0), int(m.get("surgery_follow_days") or 0),
+            int(m.get("surgery_count") or 0))
+    if cat == "护士":
+        return "排班口径：大夜 %d 次；治疗班 %d 次；小夜 %d 次；早班 %d 次；护理工时 %d h" % (
+            int(m.get("night_count") or 0), int(m.get("treatment_count") or 0),
+            int(m.get("evening_count") or 0), int(m.get("morning_count") or 0),
+            int(m.get("nursing_hours") or 0))
+    return "排班口径：跟台 %d 次；跟诊 %d 次" % (int(m.get("follow_surgery") or 0), int(m.get("follow_clinic") or 0))
+
+
+def _key_days(key):
+    try:
+        if biweek.is_valid_period_key(str(key)):
+            return len(biweek.period_dates(str(key)))
+    except Exception:
+        pass
+    return db.month_days(str(key)[:7])
+
+
+def _exceptions_for_key(key):
+    """读取周期/月份对应考勤异常：双周周期按日期区间读取（跨自然月不漏），自然月按月读取。"""
+    try:
+        if biweek.is_valid_period_key(str(key)):
+            dts = biweek.period_dates(str(key))
+            return attendance.list_exceptions(start_date=dts[0], end_date=dts[-1])
+    except Exception:
+        pass
+    return attendance.list_exceptions(str(key)[:7])
 
 
 def _calc_coef(score, role_mean, quality, deduction):
@@ -272,21 +395,14 @@ def _calc_coef(score, role_mean, quality, deduction):
 
 
 def _schedule_rows_for_key(key):
-    """绩效汇总读取排班行：双周周期 key 直接读取；自然月无月度排班时回落读取该月内智能排班双周周期行。"""
-    rows = sch.get_month_rows(key)
-    if rows:
-        return rows, True
-    if not biweek.is_valid_period_key(key):
-        try:
-            dts = db.month_dates(key)
-            with db.db() as conn:
-                rows = db.rows_to_dicts(conn.execute(
-                    "SELECT * FROM schedule_rows WHERE work_date BETWEEN ? AND ? ORDER BY work_date, person_id",
-                    (dts[0].isoformat(), dts[-1].isoformat())).fetchall())
-            return rows, len(rows) > 0
-        except Exception:
-            return [], False
-    return [], False
+    """绩效汇总统一排班读取入口（v0.58）：
+    智能双周 ss_rows 有效格子 > 历史双周已发布 bw_rows > 历史月度 schedule_rows；
+    接受双周周期 key 与自然月 key。返回 (rows, has_rows)。"""
+    try:
+        rows = sch.schedule_rows_for_key(key)
+    except Exception:
+        rows = []
+    return rows, len(rows) > 0
 
 
 def generate_performance(month, operator, log=True):
@@ -295,18 +411,14 @@ def generate_performance(month, operator, log=True):
         return {"ok": False, "msg": "该周期/月份暂无排班，无法自动汇总工作量。请先生成或发布排班。"}
     persons = db.get_persons()
     _mk = str(month)[:7] if len(str(month)) >= 7 else str(month)
-    ex_list = attendance.list_exceptions(_mk)
+    ex_list = _exceptions_for_key(month)
     try:
         import twolayer as tl
         tsessions = tl.teaching_sessions(_mk, persons)
     except Exception:
         tsessions = []
     _is_period = biweek.is_valid_period_key(month)
-    if _is_period:
-        _pdates = biweek.period_dates(month)
-        _days_for_support = len(_pdates)
-    else:
-        _days_for_support = db.month_days(_mk)
+    _days_for_support = _key_days(month)
     now = db.now_str()
     calc = []
     for p in persons:
@@ -329,7 +441,7 @@ def generate_performance(month, operator, log=True):
         else:
             m, score, quality, ded = compute_metrics(p, month, rows, ex_list, teaching_sessions=tsessions)
             calc.append({"person": p, "status": "在岗", "metrics": m, "score": score, "quality": quality,
-                         "deduction": ded, "subsidy": 0.0, "note": "", "skip_mean": False})
+                         "deduction": ded, "subsidy": 0.0, "note": _perf_note(p["category"], m), "skip_mean": False})
     # 岗位均值（按类别，仅统计在岗非支援人员）
     means = {}
     for cat in ("医生", "护士", "医助"):
@@ -372,12 +484,41 @@ def refresh_attendance(month, person_id):
         rec = dict(r)
         if rec["status"] != "在岗":
             return
-        ex_list = attendance.list_exceptions(month)
+        ex_list = _exceptions_for_key(month)
         ded = sum(attendance.effective_penalty(e) for e in ex_list if e["person_id"] == person_id)
         auto = _calc_coef(rec["workload_score"] or 0.0, rec["role_mean"] or 0.0, rec["quality_score"] or 0.0, ded)
         final = rec["final_coef"] if rec["manual_adjusted"] else auto
         conn.execute("UPDATE performance_records SET attendance_deduction=?, auto_coef=?, final_coef=?, updated_at=? WHERE month=? AND person_id=?",
                      (ded, auto, final, db.now_str(), month, person_id))
+
+
+def refresh_attendance_for_date(work_date, person_id):
+    """替班/考勤重判后：刷新包含该日期的绩效记录（自然月或双周周期 key）考勤扣分与系数（已人工调整最终系数者保留）。"""
+    try:
+        wd = db.parse_date(work_date).isoformat()
+    except Exception:
+        return
+    keys = {wd[:7]}
+    try:
+        keys.add(biweek.period_key_for(wd))
+    except Exception:
+        pass
+    try:
+        with db.db() as conn:
+            rows = conn.execute("SELECT DISTINCT month FROM performance_records WHERE person_id=?", (person_id,)).fetchall()
+        for r in rows:
+            k = str(r["month"])
+            if k == wd[:7]:
+                keys.add(k)
+            elif biweek.is_valid_period_key(k) and wd in biweek.period_dates(k):
+                keys.add(k)
+    except Exception:
+        pass
+    for k in keys:
+        try:
+            refresh_attendance(k, person_id)
+        except Exception:
+            pass
 
 
 def get_performance(month):
@@ -720,7 +861,7 @@ def apply_support_status_to_records(person_id, daily_allowance, transport_allowa
         rows = conn.execute("SELECT month FROM performance_records WHERE person_id=? AND month >= ?",
                             (person_id, db.current_month())).fetchall()
         for r in rows:
-            days = db.month_days(r["month"])
+            days = _key_days(r["month"])
             total, note, metrics = _support_note_and_metrics(days, daily, transport, mission_name or "")
             conn.execute(
                 "UPDATE performance_records SET status='支援中', metrics_json=?, workload_score=0, role_mean=0, quality_score=0, "

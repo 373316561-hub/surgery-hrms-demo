@@ -1000,36 +1000,58 @@ def confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator):
     recp = pv["rec"]
     vsum = "；".join(v["message"] for v in relevant)
     sigs = json.dumps([v["signature"] for v in relevant], ensure_ascii=False)
-    with db.db() as conn:
-        g2 = conn.execute("SELECT * FROM substitution_gaps WHERE id=?", (gap_id,)).fetchone()
-        if g2 is None or g2["status"] != "待替班":
-            return {"ok": False, "msg": "该缺口已补齐或不存在。"}
-        conn.execute("UPDATE bw_rows SET shift='休', tentative=0 WHERE period_key=? AND person_id=? AND work_date=?",
-                     (period_key, origp["id"], gap["gap_date"]))
-        cur = conn.execute("UPDATE bw_rows SET shift=?, group_name=?, tentative=0 WHERE period_key=? AND person_id=? AND work_date=?",
-                           (gap["shift"], gap["group_name"], period_key, recp["id"], gap["gap_date"]))
-        if cur.rowcount == 0:
-            conn.execute("INSERT INTO bw_rows (period_key, person_id, work_date, shift, group_name, tentative) VALUES (?,?,?,?,?,0)",
-                         (period_key, recp["id"], gap["gap_date"], gap["shift"], gap["group_name"]))
-        for pid, old_s, new_s, old_g, new_g in [
-            (origp["id"], pv["orig_old"], "休", pv["orig_old_group"], pv["orig_old_group"]),
-            (recp["id"], pv["rec_old"], gap["shift"], pv["rec_old_group"], gap["group_name"]),
-        ]:
+    try:
+        with db.db() as conn:
+            g2 = conn.execute("SELECT * FROM substitution_gaps WHERE id=?", (gap_id,)).fetchone()
+            if g2 is None or g2["status"] != "待替班":
+                return {"ok": False, "msg": "该缺口已补齐或不存在。"}
+            conn.execute("UPDATE bw_rows SET shift='休', tentative=0 WHERE period_key=? AND person_id=? AND work_date=?",
+                         (period_key, origp["id"], gap["gap_date"]))
+            cur = conn.execute("UPDATE bw_rows SET shift=?, group_name=?, tentative=0 WHERE period_key=? AND person_id=? AND work_date=?",
+                               (gap["shift"], gap["group_name"], period_key, recp["id"], gap["gap_date"]))
+            if cur.rowcount == 0:
+                conn.execute("INSERT INTO bw_rows (period_key, person_id, work_date, shift, group_name, tentative) VALUES (?,?,?,?,?,0)",
+                             (period_key, recp["id"], gap["gap_date"], gap["shift"], gap["group_name"]))
+            for pid, old_s, new_s, old_g, new_g in [
+                (origp["id"], pv["orig_old"], "休", pv["orig_old_group"], pv["orig_old_group"]),
+                (recp["id"], pv["rec_old"], gap["shift"], pv["rec_old_group"], gap["group_name"]),
+            ]:
+                conn.execute(
+                    "INSERT INTO schedule_changes (month, person_id, work_date, old_shift, new_shift, old_group, new_group, forced, reason, violation_summary, forced_rules, operator, source, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (period_key, pid, gap["gap_date"], old_s, new_s, old_g, new_g, 1 if forced_actual else 0, reason,
+                     vsum, sigs, operator, "双周替班", now))
             conn.execute(
-                "INSERT INTO schedule_changes (month, person_id, work_date, old_shift, new_shift, old_group, new_group, forced, reason, violation_summary, forced_rules, operator, source, created_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (period_key, pid, gap["gap_date"], old_s, new_s, old_g, new_g, 1 if forced_actual else 0, reason,
-                 vsum, sigs, operator, "双周替班", now))
-        conn.execute(
-            "UPDATE substitution_gaps SET status='已补齐', filled_by=?, filled_time=?, fill_mode=?, fill_reason=?, fill_forced=?, operator=? WHERE id=?",
-            (recp["id"], now, mode, reason, 1 if forced_actual else 0, operator, gap_id))
-        detail = ("违规：" + vsum) if relevant else "校验通过，无新增违规"
-        db.add_log(operator, "替班", "双周替班确认（强制）" if forced_actual else "双周替班确认",
-                   target="双周周期 %s · %s %s 班（%s）" % (period_key, gap["gap_date"], gap["group_name"], gap["shift"]),
-                   old_value="%s：%s（%s）；%s：原 %s（%s）" % (origp["name"], pv["orig_old"], pv["orig_old_group"], recp["name"], pv["rec_old"], pv["rec_old_group"]),
-                   new_value="%s：休；%s：%s（%s，替班方式：%s）" % (origp["name"], recp["name"], gap["shift"], gap["group_name"], mode),
-                   forced=forced_actual, reason=reason, detail=detail, conn=conn)
-    return {"ok": True, "forced": forced_actual, "relevant": relevant}
+                "UPDATE substitution_gaps SET status='已补齐', filled_by=?, filled_time=?, fill_mode=?, fill_reason=?, fill_forced=?, operator=? WHERE id=?",
+                (recp["id"], now, mode, reason, 1 if forced_actual else 0, operator, gap_id))
+            detail = ("违规：" + vsum) if relevant else "校验通过，无新增违规"
+            db.add_log(operator, "替班", "双周替班确认（强制）" if forced_actual else "双周替班确认",
+                       target="双周周期 %s · %s %s 班（%s）" % (period_key, gap["gap_date"], gap["group_name"], gap["shift"]),
+                       old_value="%s：%s（%s）；%s：原 %s（%s）" % (origp["name"], pv["orig_old"], pv["orig_old_group"], recp["name"], pv["rec_old"], pv["rec_old_group"]),
+                       new_value="%s：休；%s：%s（%s，替班方式：%s）" % (origp["name"], recp["name"], gap["shift"], gap["group_name"], mode),
+                       forced=forced_actual, reason=reason, detail=detail, conn=conn)
+    except Exception as e:
+        try:
+            db.add_log(operator, "替班", "双周替班确认失败", target="双周周期 %s · %s" % (period_key, gap["gap_date"]),
+                       new_value="写回失败（已回滚）", detail=str(e))
+        except Exception:
+            pass
+        return {"ok": False, "msg": "双周替班写回失败，排班未变更：%s" % e, "relevant": relevant}
+    # v0.58：替班确认后显式按最新正式排班（历史双周 bw_rows 优先于旧月度）重判双方考勤；失败明确报错并留痕
+    try:
+        import attendance as att_mod
+        att_res = att_mod.rejudge_substitution(gap["gap_date"], [origp["id"], recp["id"]], operator)
+    except Exception as e:
+        att_res = {"ok": False, "msg": "替班考勤重判失败：%s" % e}
+    if not att_res.get("ok"):
+        try:
+            db.add_log(operator, "考勤", "替班考勤重判失败", target="%s %s / %s" % (gap["gap_date"], origp["name"], recp["name"]),
+                       new_value="排班与替班日志已写入，考勤重判失败", detail=att_res.get("msg") or "")
+        except Exception:
+            pass
+        return {"ok": False, "msg": "替班排班已写回并留痕，但考勤重判失败：%s（请在考勤页重新判定）" % (att_res.get("msg") or ""),
+                "forced": forced_actual, "relevant": relevant, "partial": True}
+    return {"ok": True, "forced": forced_actual, "relevant": relevant, "attendance": att_res.get("results")}
 
 
 # ---------------------------------------------------------------------------

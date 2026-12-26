@@ -4692,19 +4692,21 @@ def page_attendance():
             grey = stt in ("无需打卡", "非排班不计")
             tr_style = ' style="color:var(--muted);"' if grey else ""
             period = ("%s–%s" % (r.get("shift_start") or "", r.get("shift_end") or "")) if (r.get("shift_start") or r.get("shift_end")) else "—"
-            d_rows.append('<tr%s><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%s</td></tr>' % (
+            d_rows.append('<tr%s><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%s</td><td>%d</td><td>%d</td><td>%s</td></tr>' % (
                 tr_style, esc((r.get("work_date") or "")[5:]), esc(r.get("person_name") or ""), esc(r.get("category") or ""),
+                esc(r.get("group_name") or "—"),
                 esc(r.get("shift") or "—"), esc(period), _cell_clock(r.get("clock_in"), r.get("work_date") or ""),
                 _cell_clock(r.get("clock_out"), r.get("work_date") or ""), _st_badge(r),
                 int(r.get("late_minutes") or 0), int(r.get("early_minutes") or 0), esc(r.get("note") or "")))
-        html('<div style="overflow-x:auto;"><table class="simple"><tr><th>日期</th><th>姓名</th><th>类别</th><th>排班班次</th><th>应上时段</th>'
+        html('<div style="overflow-x:auto;"><table class="simple"><tr><th>日期</th><th>姓名</th><th>类别</th><th>组别</th><th>排班班次</th><th>应上时段</th>'
              '<th>上班打卡</th><th>下班打卡</th><th>判定结果</th><th>迟到(分)</th><th>早退(分)</th><th>说明</th></tr>%s</table></div>' % "".join(d_rows))
     else:
         html('<div class="info-box">暂无符合条件的考勤判定记录。</div>')
     html('<div class="small-note">灰色记录为「非排班不计」或「无需打卡」，不计入异常与扣分。当前显示 %d 条（%s）。</div>' % (len(recs), esc(filt)))
     if recs:
         _daily_exp = pd.DataFrame([{"日期": r.get("work_date") or "", "姓名": r.get("person_name") or "",
-                                    "类别": r.get("category") or "", "排班班次": r.get("shift") or "",
+                                    "类别": r.get("category") or "", "组别": r.get("group_name") or "",
+                                    "排班班次": r.get("shift") or "",
                                     "应上时段": ((r.get("shift_start") or "") + "–" + (r.get("shift_end") or "")) if (r.get("shift_start") or r.get("shift_end")) else "",
                                     "上班打卡": r.get("clock_in") or "", "下班打卡": r.get("clock_out") or "",
                                     "判定结果": r.get("status") or "", "迟到(分)": int(r.get("late_minutes") or 0),
@@ -4764,12 +4766,13 @@ def page_performance():
         if biweek.is_valid_period_key(k):
             return "%s~%s（双周排班）" % (k, (db.parse_date(k) + timedelta(days=13)).isoformat())
         return "%s（月度排班）" % k
-    month_labels = ["%s（%s）" % (_perf_label(m["month"]), "已发布" if m["status"] == "published" else "草稿") for m in months]
+    label_by_month = {}
+    for m in months:
+        label_by_month[m["month"]] = "%s（%s）" % (_perf_label(m["month"]), "已发布" if m["status"] == "published" else "草稿")
+    month_labels = [label_by_month[m["month"]] for m in months]
+    key_by_label = {v: k for k, v in label_by_month.items()}
     cm = db.current_month()
     if ss.get("perf_month") not in month_labels:
-        label_by_month = {}
-        for m in months:
-            label_by_month[m["month"]] = "%s（%s）" % (_perf_label(m["month"]), "已发布" if m["status"] == "published" else "草稿")
         default_label = None
         # 1) 当前月已生成绩效汇总 → 默认当前月
         if cm in label_by_month and performance.get_performance(cm)["status"] is not None:
@@ -4786,7 +4789,8 @@ def page_performance():
         ss["perf_month"] = default_label
     c1, c2, c3 = st.columns([1.5, 1.6, 1.2])
     sel_label = c1.selectbox("绩效月份（可切换已发布排班月份）", month_labels, key="perf_month") if month_labels else ""
-    month = sel_label.split("（")[0] if sel_label else cm
+    # v0.58：下拉标签 → 实际周期/月份 key 反查（双周排班标签含「起始日~结束日（双周排班）」，不能按「（」截断）
+    month = key_by_label.get(sel_label, cm) if sel_label else cm
     data = performance.get_performance(month)
     pst = data["status"]["status"] if data["status"] else "未生成"
     if is_approver():

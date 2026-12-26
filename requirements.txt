@@ -4,30 +4,4 @@ openpyxl==3.1.5
 python-docx==1.2.0
 pypdf==6.21.4
 
-# v0.44 deploy
-
-# v0.45 deploy
-
-# v0.46 deploy
-
-# v0.47 deploy
-
-# v0.48 deploy
-
-# v0.49 deploy
-
-# v0.50 deploy
-
-# v0.51 deploy
-
-# v0.52 deploy
-
-# v0.53 deploy
-
-# v0.54 deploy
-
-# v0.55 deploy
-
-# v0.56 deploy
-
-# v0.57 deploy
+# v0.58 deploy

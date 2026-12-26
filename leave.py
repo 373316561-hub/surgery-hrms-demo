@@ -558,10 +558,13 @@ def preview_substitution(gap_id, recipient_id):
         try:
             import smart_schedule as _ss_mod3
             return _ss_mod3.preview_substitution(gap, recipient_id)
-        except Exception:
-            pass
+        except Exception as e:
+            return {"ok": False, "msg": "智能双周替班预演失败：%s" % e}
     if (gap.get("scope") or "月度") == "双周":
-        return biweek.preview_substitution(gap, recipient_id)
+        try:
+            return biweek.preview_substitution(gap, recipient_id)
+        except Exception as e:
+            return {"ok": False, "msg": "双周替班预演失败：%s" % e}
     if gap["status"] != "待替班":
         return {"ok": False, "msg": "该缺口已补齐。"}
     rec = db.get_person(recipient_id)
@@ -611,10 +614,13 @@ def confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator):
         try:
             import smart_schedule as _ss_mod4
             return _ss_mod4.confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator)
-        except Exception:
-            pass
+        except Exception as e:
+            return {"ok": False, "msg": "智能双周替班确认失败：%s" % e}
     if (g0.get("scope") or "月度") == "双周":
-        return biweek.confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator)
+        try:
+            return biweek.confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator)
+        except Exception as e:
+            return {"ok": False, "msg": "双周替班确认失败：%s" % e}
     # 月度路径：审核角色校验（护士→护士长；医生/医助→科主任）
     orig0 = db.get_person(g0["person_id"])
     required_role = "护士长" if (orig0 is not None and orig0["category"] == "护士") else "科主任"
@@ -637,48 +643,64 @@ def confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator):
     month = gap["month"]
     sched_status = pv["schedule_status"]
     now = db.now_str()
-    with db.db() as conn:
-        g2 = conn.execute("SELECT * FROM substitution_gaps WHERE id=?", (gap_id,)).fetchone()
-        if g2 is None or g2["status"] != "待替班":
-            return {"ok": False, "msg": "该缺口已补齐或不存在。"}
-        orig_row = conn.execute("SELECT * FROM schedule_rows WHERE month=? AND person_id=? AND work_date=?",
-                                (month, orig["id"], gap["gap_date"])).fetchone()
-        rec_row = conn.execute("SELECT * FROM schedule_rows WHERE month=? AND person_id=? AND work_date=?",
-                               (month, rec["id"], gap["gap_date"])).fetchone()
-        if orig_row is not None:
-            sch.commit_row_change(conn, month, dict(orig_row), "休", orig_row["group_name"], operator, "替班",
-                                  forced=forced_actual, reason=reason, relevant=relevant)
-        if rec_row is not None:
-            sch.commit_row_change(conn, month, dict(rec_row), gap["shift"], gap["group_name"], operator, "替班",
-                                  forced=forced_actual, reason=reason, relevant=relevant)
-        else:
-            conn.execute("INSERT INTO schedule_rows (month, person_id, work_date, shift, group_name) VALUES (?,?,?,?,?)",
-                         (month, rec["id"], gap["gap_date"], gap["shift"], gap["group_name"]))
-            sigs = json.dumps([v["signature"] for v in relevant], ensure_ascii=False)
+    try:
+        with db.db() as conn:
+            g2 = conn.execute("SELECT * FROM substitution_gaps WHERE id=?", (gap_id,)).fetchone()
+            if g2 is None or g2["status"] != "待替班":
+                return {"ok": False, "msg": "该缺口已补齐或不存在。"}
+            orig_row = conn.execute("SELECT * FROM schedule_rows WHERE month=? AND person_id=? AND work_date=?",
+                                    (month, orig["id"], gap["gap_date"])).fetchone()
+            rec_row = conn.execute("SELECT * FROM schedule_rows WHERE month=? AND person_id=? AND work_date=?",
+                                   (month, rec["id"], gap["gap_date"])).fetchone()
+            if orig_row is not None:
+                sch.commit_row_change(conn, month, dict(orig_row), "休", orig_row["group_name"], operator, "替班",
+                                      forced=forced_actual, reason=reason, relevant=relevant)
+            if rec_row is not None:
+                sch.commit_row_change(conn, month, dict(rec_row), gap["shift"], gap["group_name"], operator, "替班",
+                                      forced=forced_actual, reason=reason, relevant=relevant)
+            else:
+                conn.execute("INSERT INTO schedule_rows (month, person_id, work_date, shift, group_name) VALUES (?,?,?,?,?)",
+                             (month, rec["id"], gap["gap_date"], gap["shift"], gap["group_name"]))
+                sigs = json.dumps([v["signature"] for v in relevant], ensure_ascii=False)
+                conn.execute(
+                    "INSERT INTO schedule_changes (month, person_id, work_date, old_shift, new_shift, old_group, new_group, forced, reason, violation_summary, forced_rules, operator, source, created_at) "
+                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                    (month, rec["id"], gap["gap_date"], "无", gap["shift"], "", gap["group_name"], 1 if forced_actual else 0,
+                     reason, "；".join(v["message"] for v in relevant), sigs, operator, "替班", now))
             conn.execute(
-                "INSERT INTO schedule_changes (month, person_id, work_date, old_shift, new_shift, old_group, new_group, forced, reason, violation_summary, forced_rules, operator, source, created_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                (month, rec["id"], gap["gap_date"], "无", gap["shift"], "", gap["group_name"], 1 if forced_actual else 0,
-                 reason, "；".join(v["message"] for v in relevant), sigs, operator, "替班", now))
-        conn.execute(
-            "UPDATE substitution_gaps SET status='已补齐', filled_by=?, filled_time=?, fill_mode=?, fill_reason=?, fill_forced=?, operator=? WHERE id=?",
-            (rec["id"], now, mode, reason, 1 if forced_actual else 0, operator, gap_id))
-        vsum = "；".join(v["message"] for v in relevant)
-        detail = ("违规：" + vsum) if relevant else "校验通过，无新增违规"
-        if sched_status == "published":
-            detail += "；该月排班已发布，替班结果同步生效"
-        db.add_log(operator, "替班", "替班确认（强制）" if forced_actual else "替班确认",
-                   target="%s %s %s 班（%s）" % (gap["gap_date"], gap["group_name"], gap["shift"], rules.fmt_md(gap["gap_date"])),
-                   old_value="%s：%s（%s）；%s：原 %s（%s）" % (orig["name"], pv["orig_old"], pv["orig_old_group"], rec["name"], pv["rec_old"], pv["rec_old_group"]),
-                   new_value="%s：休；%s：%s（%s，替班方式：%s）" % (orig["name"], rec["name"], gap["shift"], gap["group_name"], mode),
-                   forced=forced_actual, reason=reason, detail=detail, conn=conn)
-    # v0.28：替班确认后（排班改休）静默重判当月考勤，不新增日志、不影响返回
+                "UPDATE substitution_gaps SET status='已补齐', filled_by=?, filled_time=?, fill_mode=?, fill_reason=?, fill_forced=?, operator=? WHERE id=?",
+                (rec["id"], now, mode, reason, 1 if forced_actual else 0, operator, gap_id))
+            vsum = "；".join(v["message"] for v in relevant)
+            detail = ("违规：" + vsum) if relevant else "校验通过，无新增违规"
+            if sched_status == "published":
+                detail += "；该月排班已发布，替班结果同步生效"
+            db.add_log(operator, "替班", "替班确认（强制）" if forced_actual else "替班确认",
+                       target="%s %s %s 班（%s）" % (gap["gap_date"], gap["group_name"], gap["shift"], rules.fmt_md(gap["gap_date"])),
+                       old_value="%s：%s（%s）；%s：原 %s（%s）" % (orig["name"], pv["orig_old"], pv["orig_old_group"], rec["name"], pv["rec_old"], pv["rec_old_group"]),
+                       new_value="%s：休；%s：%s（%s，替班方式：%s）" % (orig["name"], rec["name"], gap["shift"], gap["group_name"], mode),
+                       forced=forced_actual, reason=reason, detail=detail, conn=conn)
+    except Exception as e:
+        try:
+            db.add_log(operator, "替班", "月度替班确认失败", target="%s %s" % (gap["gap_date"], gap.get("group_name") or ""),
+                       new_value="写回失败（已回滚）", detail=str(e))
+        except Exception:
+            pass
+        return {"ok": False, "msg": "月度替班写回失败，排班未变更：%s" % e, "relevant": relevant}
+    # v0.58：替班确认后显式重判请假人与替班人双方考勤（按最新正式排班）；失败明确报错并留痕
     try:
         import attendance as att_mod
-        att_mod.rejudge_month(month, operator, log=False)
-    except Exception:
-        pass
-    return {"ok": True, "forced": forced_actual, "relevant": relevant}
+        att_res = att_mod.rejudge_substitution(gap["gap_date"], [orig["id"], rec["id"]], operator)
+    except Exception as e:
+        att_res = {"ok": False, "msg": "替班考勤重判失败：%s" % e}
+    if not att_res.get("ok"):
+        try:
+            db.add_log(operator, "考勤", "替班考勤重判失败", target="%s %s / %s" % (gap["gap_date"], orig["name"], rec["name"]),
+                       new_value="排班与替班日志已写入，考勤重判失败", detail=att_res.get("msg") or "")
+        except Exception:
+            pass
+        return {"ok": False, "msg": "替班排班已写回并留痕，但考勤重判失败：%s（请在考勤页重新判定）" % (att_res.get("msg") or ""),
+                "forced": forced_actual, "relevant": relevant, "partial": True}
+    return {"ok": True, "forced": forced_actual, "relevant": relevant, "attendance": att_res.get("results")}
 
 
 def pending_gap_map(month):

@@ -693,45 +693,53 @@ def _main_shift_for(p, cell, avail_entry):
     return "休"
 
 
-def _sync_schedule_rows(month, cells, operator="", create_draft=True):
+def _sync_schedule_rows(month, cells, operator="", create_draft=True, conn=None):
+    if conn is None:
+        with db.db() as _c:
+            return _sync_schedule_rows(month, cells, operator=operator, create_draft=create_draft, conn=_c)
     persons = db.get_persons()
     p_by_id = _p_by_id(persons)
     amap = availability_map(month)
     dates = month_grid_dates(month)
     now = db.now_str()
-    with db.db() as conn:
-        st = conn.execute("SELECT status FROM schedules_months WHERE month=?", (month,)).fetchone()
-        if create_draft and (st is None or st["status"] != "published"):
-            if st is None:
-                conn.execute("INSERT INTO schedules_months (month, status, created_at, created_by) VALUES (?,?,?,?)",
-                             (month, "draft", now, operator or "系统"))
-            else:
-                conn.execute("UPDATE schedules_months SET status='draft' WHERE month=?", (month,))
-        conn.execute("DELETE FROM schedule_rows WHERE month=?", (month,))
-        for p in persons:
-            if p.get("status") != "在岗":
-                continue
-            for ds in dates:
-                key = (p["id"], ds)
-                cell = cells.get(key) or {"am": C_DEFAULT if db.parse_date(ds).weekday() < 5 else C_REST, "pm": C_DEFAULT if db.parse_date(ds).weekday() < 5 else C_REST, "night": ""}
-                main = _main_shift_for(p, cell, amap.get(key))
-                conn.execute(
-                    "INSERT OR REPLACE INTO schedule_rows (month, person_id, work_date, shift, group_name) VALUES (?,?,?,?,?)",
-                    (month, p["id"], ds, main, p.get("group_name") or ""))
+    st = conn.execute("SELECT status FROM schedules_months WHERE month=?", (month,)).fetchone()
+    if create_draft and (st is None or st["status"] != "published"):
+        if st is None:
+            conn.execute("INSERT INTO schedules_months (month, status, created_at, created_by) VALUES (?,?,?,?)",
+                         (month, "draft", now, operator or "系统"))
+        else:
+            conn.execute("UPDATE schedules_months SET status='draft' WHERE month=?", (month,))
+    conn.execute("DELETE FROM schedule_rows WHERE month=?", (month,))
+    for p in persons:
+        if p.get("status") != "在岗":
+            continue
+        for ds in dates:
+            key = (p["id"], ds)
+            cell = cells.get(key) or {"am": C_DEFAULT if db.parse_date(ds).weekday() < 5 else C_REST, "pm": C_DEFAULT if db.parse_date(ds).weekday() < 5 else C_REST, "night": ""}
+            main = _main_shift_for(p, cell, amap.get(key))
+            group = cell.get("group_name") or p.get("group_name") or ""
+            conn.execute(
+                "INSERT OR REPLACE INTO schedule_rows (month, person_id, work_date, shift, group_name) VALUES (?,?,?,?,?)",
+                (month, p["id"], ds, main, group))
 
 
-def _save_cells(month, cells, operator=""):
+def _save_cells(month, cells, operator="", conn=None):
+    if conn is None:
+        with db.db() as _c:
+            return _save_cells(month, cells, operator=operator, conn=_c)
     now = db.now_str()
     persons = _p_by_id(db.get_persons())
-    with db.db() as conn:
-        conn.execute("DELETE FROM ss_rows WHERE month=?", (month,))
-        for (pid, ds), c in cells.items():
-            p = persons.get(pid) or {}
-            conn.execute(
-                "INSERT INTO ss_rows (month, person_id, work_date, am_code, pm_code, night_code, main_shift, group_name, updated_by, updated_at) "
-                "VALUES (?,?,?,?,?,?,?,?,?,?)",
-                (month, pid, ds, c.get("am") or "", c.get("pm") or "", c.get("night") or "",
-                 c.get("main") or "", p.get("group_name") or "", operator, now))
+    amap = availability_map(month)
+    conn.execute("DELETE FROM ss_rows WHERE month=?", (month,))
+    for (pid, ds), c in cells.items():
+        p = persons.get(pid) or {}
+        main = _main_shift_for(p, c, amap.get((pid, ds)))
+        group = c.get("group_name") or p.get("group_name") or ""
+        conn.execute(
+            "INSERT INTO ss_rows (month, person_id, work_date, am_code, pm_code, night_code, main_shift, group_name, updated_by, updated_at) "
+            "VALUES (?,?,?,?,?,?,?,?,?,?)",
+            (month, pid, ds, c.get("am") or "", c.get("pm") or "", c.get("night") or "",
+             main, group, operator, now))
 
 
 # ---------------------------------------------------------------------------
@@ -2389,9 +2397,12 @@ def preview_substitution(gap, recipient_id):
     old_rec = (rec_cell or {}).get("am") or (rec_cell or {}).get("pm") or "休"
     if orig_cell is not None:
         orig_cell["am"] = C_REST; orig_cell["pm"] = C_REST; orig_cell["night"] = ""
+        orig_cell["group_name"] = orig.get("group_name") or orig_cell.get("group_name") or ""
     if rec_cell is None:
         rec_cell = {"am": C_REST, "pm": C_REST, "night": "", "group_name": rec.get("group_name") or ""}
         after[(rec["id"], ds)] = rec_cell
+    # 替班：替班人按被替班次所属组别写回（跨组替班时考勤显示替班人实际所在组别）
+    rec_cell["group_name"] = gap.get("group_name") or orig.get("group_name") or rec_cell.get("group_name") or rec.get("group_name") or ""
     shift = gap.get("shift") or ""
     if orig["category"] == "护士":
         map_code = {"A": C_MORNING, "P": C_EVENING, "N": C_BIG_NIGHT}.get(shift, shift)
@@ -2449,34 +2460,52 @@ def confirm_substitution(gap_id, recipient_id, mode, reason, forced, operator):
     forced_actual = bool(need_force and forced)
     month = gap["month"]; ds = gap["gap_date"]; orig_p = pv["orig"]; rec = pv["rec"]
     after = pv["cells"]
-    _save_cells(month, after, operator)
-    _sync_schedule_rows(month, after, operator, create_draft=False)
     now = db.now_str()
-    with db.db() as conn:
-        if forced_actual:
-            for v in relevant:
-                for d in (v.get("dates") or []):
-                    conn.execute("INSERT INTO ss_forced_rules (month, rule, person_id, work_date, reason, operator, created_at) VALUES (?,?,?,?,?,?,?)",
-                                 (month, v["rule"], int(v.get("person_id") or 0), d, reason, operator, now))
-        conn.execute(
-            "UPDATE substitution_gaps SET status='已补齐', filled_by=?, filled_time=?, fill_mode=?, fill_reason=?, fill_forced=?, operator=? WHERE id=?",
-            (rec["id"], now, mode, reason, 1 if forced_actual else 0, operator, gap_id))
-        if get_schedule_status(month) == "published":
-            for pid_ in (orig_p["id"], rec["id"]):
-                conn.execute("UPDATE schedule_confirmations SET status='待确认', updated_at=? WHERE month=? AND person_id=?",
-                             (now, month, pid_))
-        db.add_log(operator, "替班", "替班确认（强制）" if forced_actual else "替班确认",
-                   target="%s %s %s 班（%s）" % (ds, gap.get("group_name") or "", gap["shift"], rules.fmt_md(ds)),
-                   old_value="%s：%s；%s：原 %s" % (orig_p["name"], pv["orig_old"], rec["name"], pv["rec_old"]),
-                   new_value="%s：休；%s：%s（%s，替班方式：%s）" % (orig_p["name"], rec["name"], gap["shift"], gap.get("group_name") or "", mode),
-                   forced=forced_actual, reason=reason,
-                   detail=("违规：" + "；".join(v["message"] for v in relevant)) if relevant else "校验通过，无新增违规", conn=conn)
+    # 替班写回（ss_rows + schedule_rows）、缺口状态与替班日志同事务提交；失败整体回滚并明确报错
+    try:
+        with db.db() as conn:
+            _save_cells(month, after, operator, conn=conn)
+            _sync_schedule_rows(month, after, operator, create_draft=False, conn=conn)
+            if forced_actual:
+                for v in relevant:
+                    for d in (v.get("dates") or []):
+                        conn.execute("INSERT INTO ss_forced_rules (month, rule, person_id, work_date, reason, operator, created_at) VALUES (?,?,?,?,?,?,?)",
+                                     (month, v["rule"], int(v.get("person_id") or 0), d, reason, operator, now))
+            conn.execute(
+                "UPDATE substitution_gaps SET status='已补齐', filled_by=?, filled_time=?, fill_mode=?, fill_reason=?, fill_forced=?, operator=? WHERE id=?",
+                (rec["id"], now, mode, reason, 1 if forced_actual else 0, operator, gap_id))
+            if get_schedule_status(month) == "published":
+                for pid_ in (orig_p["id"], rec["id"]):
+                    conn.execute("UPDATE schedule_confirmations SET status='待确认', updated_at=? WHERE month=? AND person_id=?",
+                                 (now, month, pid_))
+            db.add_log(operator, "替班", "替班确认（强制）" if forced_actual else "替班确认",
+                       target="%s %s %s 班（%s）" % (ds, gap.get("group_name") or "", gap["shift"], rules.fmt_md(ds)),
+                       old_value="%s：%s；%s：原 %s" % (orig_p["name"], pv["orig_old"], rec["name"], pv["rec_old"]),
+                       new_value="%s：休；%s：%s（%s，替班方式：%s）" % (orig_p["name"], rec["name"], gap["shift"], gap.get("group_name") or "", mode),
+                       forced=forced_actual, reason=reason,
+                       detail=("违规：" + "；".join(v["message"] for v in relevant)) if relevant else "校验通过，无新增违规", conn=conn)
+    except Exception as e:
+        try:
+            db.add_log(operator, "替班", "替班确认失败", target="%s %s %s" % (ds, gap.get("group_name") or "", gap["shift"]),
+                       new_value="写回失败（已回滚）", detail=str(e))
+        except Exception:
+            pass
+        return {"ok": False, "msg": "替班写回失败，排班未变更：%s" % e, "relevant": relevant}
+    # 替班后显式按最新正式排班重判双方考勤（不再静默吞掉异常）
     try:
         import attendance as att_mod
-        att_mod.rejudge_month(month, operator, log=False)
-    except Exception:
-        pass
-    return {"ok": True, "forced": forced_actual, "relevant": relevant}
+        att_res = att_mod.rejudge_substitution(ds, [orig_p["id"], rec["id"]], operator)
+    except Exception as e:
+        att_res = {"ok": False, "msg": "替班考勤重判失败：%s" % e}
+    if not att_res.get("ok"):
+        try:
+            db.add_log(operator, "考勤", "替班考勤重判失败", target="%s %s / %s" % (ds, orig_p["name"], rec["name"]),
+                       new_value="排班与替班日志已写入，考勤重判失败", detail=att_res.get("msg") or "")
+        except Exception:
+            pass
+        return {"ok": False, "msg": "替班排班已写回并留痕，但考勤重判失败：%s（请在考勤页重新判定）" % (att_res.get("msg") or ""),
+                "forced": forced_actual, "relevant": relevant, "partial": True}
+    return {"ok": True, "forced": forced_actual, "relevant": relevant, "attendance": att_res.get("results")}
 
 
 # ---------------------------------------------------------------------------
